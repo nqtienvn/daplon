@@ -9,8 +9,23 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #111; overscroll-behavior: none;
                -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   canvas { display: block; touch-action: none; }
-  #count { position: fixed; top: max(16px, env(safe-area-inset-top)); right: max(20px, env(safe-area-inset-right));
-           color: #fff; font: 700 20px/1.5 system-ui, sans-serif; text-shadow: 0 1px 4px #000a; pointer-events: none; }
+  #hud, #aim { position: fixed; pointer-events: none; color: white; font: 700 13px/1.45 system-ui, sans-serif;
+    background: #10151bed; border: 1px solid #ffffff30; border-radius: 12px; box-shadow: 0 4px 16px #0004; }
+  #hud { top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+    padding: 9px 13px; min-width: 128px; font-variant-numeric: tabular-nums; }
+  #score { font-size: 23px; color: #ffd556; }
+  #count { color: #c5ced5; font-size: 12px; }
+  #meter { margin: 6px 0 3px; height: 5px; overflow: hidden; border-radius: 5px; background: #ffffff29; }
+  #fill { height: 100%; background: #ffd556; transform-origin: left; transform: scaleX(0); }
+  #fever { font-size: 11px; letter-spacing: 1px; }
+  .hot #hud { border-color: #ff9c35; background: #511c0ded; }
+  .hot #press { background: #ffb445; box-shadow: 0 6px #b54712, 0 0 32px #ff6a00; }
+  #aim { bottom: calc(118px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+    width: 210px; text-align: center; padding: 6px 12px 12px; }
+  #feedback { display: block; color: #ffdf76; }
+  #track { height: 8px; margin-top: 8px; position: relative; border-radius: 6px;
+    background: linear-gradient(90deg,#73545a 20%,#bc853d 20% 31%,#e8bc64 31% 41%,#38dfab 41% 59%,#e8bc64 59% 69%,#bc853d 69% 80%,#73545a 80%); }
+  #needle { position: absolute; top: -5px; height: 18px; width: 4px; margin-left: -2px; border-radius: 4px; background: white; box-shadow: 0 0 4px black; }
   #settings.autoPlace { top: env(safe-area-inset-top); left: env(safe-area-inset-left); right: auto; --width: 230px; }
   #press { position: fixed; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); transform: translateX(-50%);
            min-width: 132px; min-height: 64px;
@@ -19,9 +34,16 @@
   #press:active { transform: translateX(-50%) translateY(5px); box-shadow: 0 1px 0 #8a6408, 0 4px 10px #0008; }
   #press:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
   @media (max-width: 600px) {
-    #count { font-size: 16px; }
+    #hud { padding: 6px 9px; min-width: 116px; }
+    #score { font-size: 19px; }
+    #settings.autoPlace.closed { --width: min(42vw, 170px); }
     #press { min-width: 180px; min-height: 76px; font-size: 28px; } /* nút to cho ngón cái */
     #settings.autoPlace { --width: 200px; }
+  }
+  @media (max-height: 480px) {
+    #press { left: auto; right: 12px; transform: none; bottom: 16px; min-width: 112px; min-height: 50px; }
+    #press:active { transform: translateY(4px); }
+    #aim { bottom: 14px; left: 10px; transform: none; width: min(46vw,210px); }
   }
   #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #ddd;
              font: 16px/1.5 system-ui, sans-serif; background: #111; transition: opacity .4s; }
@@ -35,7 +57,17 @@
 </script>
 </head>
 <body>
-<div id="count" aria-live="polite"></div>
+<section id="hud">
+  <div id="score"></div>
+  <div id="combo"></div>
+  <div id="meter"><div id="fill"></div></div>
+  <div id="fever"></div>
+  <div id="count" aria-live="polite"></div>
+</section>
+<div id="aim">
+  <span id="feedback" role="status">Dập khi vạch vào vùng xanh</span>
+  <div id="track"><i id="needle" hidden></i></div>
+</div>
 <button id="press" type="button" aria-label="Dập lon (phím Space)">DẬP</button>
 <div id="loading">Đang tải xưởng…</div>
 <script type="module" src="main.js"></script>

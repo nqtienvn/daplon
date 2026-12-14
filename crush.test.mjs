@@ -19,4 +19,30 @@ assert.ok(r > 0.02 && r < 0.033 * 1.5, `bán kính thân hợp lý: ${r}`);
 assert.equal(crushForHeight(CAN_HEIGHT + 0.01), 0, 'búa chưa chạm thì không bẹp');
 assert.equal(crushForHeight(0), 1, 'búa sát đáy thì bẹp hẳn');
 assert.ok(Math.abs(crushForHeight(canTop(0.4)) - 0.4) < 1e-9, 'crushForHeight là nghịch đảo của canTop');
-console.log('crush.js ok');
+import { models, shapeCan } from './cans.js';
+import { BODY_BOTTOM, BODY_TOP, MIN_HEIGHT } from './crush.js';
+
+assert.equal(new Set(models.map(m => m.name)).size, 20);
+for (const type of models) {
+  const points = [0, 0, 0, 0, CAN_HEIGHT, 0];
+  for (let j = 0; j <= 24; j++) {
+    for (let i = 0; i < 96; i++) {
+      const angle = i * Math.PI / 48;
+      points.push(.033 * Math.sin(angle), BODY_BOTTOM + (BODY_TOP - BODY_BOTTOM) * j / 24, .033 * Math.cos(angle));
+    }
+  }
+  const base = new Float32Array(points);
+  const radius = shapeCan(base, type, CAN_HEIGHT, BODY_BOTTOM, BODY_TOP);
+  assert.ok(radius > 0 && radius < .07 && type.height < .1825, type.name);
+  const result = new Float32Array(base.length);
+  for (const fraction of [0, .3, .6, 1]) {
+    deform(base, result, fraction, 7, type);
+    assert.ok(result.every(Number.isFinite), type.name);
+    if (!fraction) assert.deepEqual(result, base);
+    assert.equal(result[1], 0);
+    const h = canTop(fraction, type.height);
+    assert.ok(Math.abs(result[4] - h) < 1e-6, type.name);
+    assert.ok(Math.abs(crushForHeight(h, type.height) - fraction) < 1e-8);
+    if (fraction === 1) assert.ok(Math.abs(h - MIN_HEIGHT) < 1e-8);
+  }
+}

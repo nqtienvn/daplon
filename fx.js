@@ -93,10 +93,10 @@ export class Particles {
     this.list = [];
     scene.add(this.mesh);
   }
-  spawn(pos, vel, life, size, spin = 0) {
+  spawn(pos, vel, life, size, spin = 0, color = null) {
     if (this.list.length >= this.max) this.list.shift();
     this.list.push({
-      p: pos.clone(), v: vel.clone(), life, size,
+      p: pos.clone(), v: vel.clone(), life, size, color,
       r: new THREE.Vector3(rnd(0, 6), rnd(0, 6), rnd(0, 6)),
       w: new THREE.Vector3(rnd(-spin, spin), rnd(-spin, spin), rnd(-spin, spin)),
     });
@@ -117,8 +117,10 @@ export class Particles {
       _s.setScalar(a.size * Math.min(1, a.life * 5));
       _m.compose(a.p, _q.setFromEuler(_e.setFromVector3(a.r)), _s);
       this.mesh.setMatrixAt(i, _m);
+      if (a.color) this.mesh.setColorAt(i, a.color);
     });
     this.mesh.count = keep.length;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 }

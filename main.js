@@ -10,7 +10,9 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import Stats from 'three/addons/libs/stats.module.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { deform, crushForHeight, canTop } from './crush.js';
+import { models, shapeCan } from './cans.js';
+import { Round, FEVER_GOAL, FEVER_SECONDS } from './scoring.js';
+import { CAN_HEIGHT, BODY_BOTTOM, BODY_TOP, MIN_HEIGHT, deform, crushForHeight, canTop } from './crush.js';
 import { sfx, Particles, sound, saveSound, resetSound } from './fx.js';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
 
@@ -188,8 +190,8 @@ function canProfile() {
   return { pts: p.map(([r, y]) => new THREE.Vector2(r, y)), bodyStart, bodyEnd };
 }
 
-function canTextures(vStart, vEnd) {
-  const W = 1024, H = 1024;
+function canTextures(vStart, vEnd, type) {
+  const W = 512, H = 512;
   const color = document.createElement('canvas');
   const metal = document.createElement('canvas');
   color.width = metal.width = W; color.height = metal.height = H;
@@ -203,9 +205,9 @@ function canTextures(vStart, vEnd) {
 
   // Nhãn tự thiết kế: thương hiệu "BẸP!" (không dùng nhãn hiệu thật)
   const g = c.createLinearGradient(0, top, 0, bottom);
-  g.addColorStop(0, '#0d2b4e'); g.addColorStop(1, '#091a30');
+  g.addColorStop(0, type.paint); g.addColorStop(1, '#13142a');
   c.fillStyle = g; c.fillRect(0, top, W, h);
-  c.fillStyle = '#f5c518';
+  c.fillStyle = type.accent;
   c.beginPath();
   c.moveTo(0, top + h * 0.62);
   for (let x = 0; x <= W; x += 8) c.lineTo(x, top + h * (0.62 + 0.06 * Math.sin(x / W * Math.PI * 4)));
@@ -216,9 +218,9 @@ function canTextures(vStart, vEnd) {
   c.textAlign = 'center'; c.textBaseline = 'middle';
   for (const cx of [W * 0.25, W * 0.75]) {
     c.font = `900 ${h * 0.26}px system-ui, sans-serif`;
-    c.fillText('BẸP!', cx, top + h * 0.33);
+    c.fillText(type.filling === 'random' ? '?' : 'BẸP!', cx, top + h * 0.33);
     c.font = `600 ${h * 0.07}px system-ui, sans-serif`;
-    c.fillText('SODA CHANH · 330ml', cx, top + h * 0.5);
+    c.fillText(type.name.toUpperCase(), cx, top + h * 0.5);
   }
   c.fillStyle = '#c9ccd0'; // hai viền nhôm trần mép nhãn
   c.fillRect(0, top, W, h * 0.03); c.fillRect(0, bottom - h * 0.03, W, h * 0.03);
@@ -235,25 +237,43 @@ function canTextures(vStart, vEnd) {
 
 const { pts, bodyStart, bodyEnd } = canProfile();
 const canGeo = new THREE.LatheGeometry(pts, 96);
-const canMat = new THREE.MeshPhysicalMaterial({
-  ...canTextures(bodyStart / (pts.length - 1), bodyEnd / (pts.length - 1)),
-  metalness: 1, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.06,
-});
+const molds = new Map();
+function mold(type) {
+  if (!molds.has(type)) {
+    const geometry = canGeo.clone();
+    const src = geometry.attributes.position.array;
+    const radius = shapeCan(src, type, CAN_HEIGHT, BODY_BOTTOM, BODY_TOP);
+    geometry.computeVertexNormals();
+    const material = new THREE.MeshPhysicalMaterial({
+      ...canTextures(bodyStart / (pts.length - 1), bodyEnd / (pts.length - 1), type),
+      metalness: 1, roughness: .22, clearcoat: 1, clearcoatRoughness: .06,
+    });
+    molds.set(type, { geometry, material, src, radius });
+  }
+  return molds.get(type);
+}
 
-const canSrc = canGeo.attributes.position.array;
 let seedCounter = 1;
-
+const selection = { name: 'Ngẫu nhiên' };
+const bag = [];
 function makeCan() {
-  const can = new THREE.Mesh(canGeo.clone(), canMat); // mỗi lon một lưới riêng để bẹp riêng
+  let type = models.find(m => m.name === selection.name);
+  if (!type) {
+    if (!bag.length) bag.push(...models);
+    type = bag.splice(Math.floor(Math.random() * bag.length), 1)[0];
+  }
+  const { geometry, material, radius } = mold(type);
+  const can = new THREE.Mesh(geometry.clone(), material);
   can.castShadow = can.receiveShadow = true;
-  can.userData = { crush: 0, seed: seedCounter++ };
+  can.userData = { crush: 0, seed: seedCounter++, type, radius };
   return can;
 }
 function setCrush(can, c) {
   if (c <= can.userData.crush + 0.002) return; // biến dạng dẻo: chỉ bẹp thêm, không bật lại
   can.userData.crush = c;
   const pos = can.geometry.attributes.position;
-  deform(canSrc, pos.array, c, can.userData.seed);
+  const { type, seed } = can.userData;
+  deform(mold(type).src, pos.array, c, seed, type);
   pos.needsUpdate = true;
   can.geometry.computeVertexNormals();
   can.geometry.computeBoundingSphere();
@@ -261,7 +281,7 @@ function setCrush(can, c) {
 
 // ---------- Lon chạy trên băng chuyền ----------
 const cans = [];
-let nextSpawn = 0;
+let nextSpawn = .25;
 function spawnCan(x) {
   const can = makeCan();
   can.position.set(x, BELT_Y, (Math.random() - 0.5) * 0.02);
@@ -457,25 +477,78 @@ hud.show();
 // ---------- Búa dập ----------
 const RAM_TOP = ram.position.y;
 const HEAD_HALF = 0.0175;
-const RAM_BOTTOM = BELT_Y + 0.032 + HEAD_HALF;  // đáy đầu búa dừng ở 3,2 cm trên băng chuyền
+const RAM_BOTTOM = BELT_Y + MIN_HEIGHT + HEAD_HALF;  // đáy đầu búa dừng ở 3,2 cm trên băng chuyền
 const DOWN = 0.11, HOLD = 0.05, UP = 0.28;       // giây
-const HIT_ZONE = 0.088;                          // nửa bề rộng đầu búa + bán kính lon
+const inRange = can => Math.abs(can.position.x) <= .055 + can.userData.radius;                          // nửa bề rộng đầu búa + bán kính lon
 let stroke = -1;      // -1: búa đang nghỉ; còn lại là thời gian từ lúc bấm
 let impacted = false;
 let freeze = 0;       // hit-stop
 let trauma = 0;       // độ rung máy quay, 0..1
 
 const strokeHits = new Set(); // lon bị ép thêm trong cú dập này
+const round = new Round();
+const ui = Object.fromEntries(['score','combo','fever','fill','needle','feedback'].map(id => [id, document.getElementById(id)]));
+head.material = steel.clone();
+let scored = false;
+let feedbackTime = 0;
+function announce(message) {
+  ui.feedback.textContent = message;
+  feedbackTime = .8;
+}
+function refreshScore() {
+  ui.score.textContent = round.score.toLocaleString('vi-VN') + ' điểm';
+  ui.combo.textContent = 'Combo ' + round.combo + '  ·  ×' + round.multiplier;
+  document.body.classList.toggle('hot', round.fever > 0);
+  head.material.emissive.setHex(round.fever > 0 ? 0xff5800 : round.combo >= 10 ? 0x996000 : 0);
+}
+refreshScore();
+function miss() {
+  round.miss();
+  refreshScore();
+  announce('MISS');
+}
+function updateTiming(dt) {
+  if (round.fever > 0) {
+    round.tick(dt);
+    if (!round.fever) refreshScore();
+  }
+  if (feedbackTime > 0 && (feedbackTime -= dt) <= 0) ui.feedback.textContent = 'Dập khi vạch vào vùng xanh';
+  let nearest = Infinity;
+  for (const can of cans) {
+    if (can.userData.crush >= .6 || can.userData.skipped) continue;
+    if (can.position.x > .055 + can.userData.radius) {
+      can.userData.skipped = true;
+      if (round.combo) miss();
+      continue;
+    }
+    const predicted = can.position.x + BELT_SPEED * DOWN;
+    if (Math.abs(predicted) < Math.abs(nearest)) nearest = predicted;
+  }
+  const charge = round.combo % FEVER_GOAL;
+  const ratio = round.fever ? round.fever / FEVER_SECONDS : charge / FEVER_GOAL;
+  ui.fill.style.transform = 'scaleX(' + ratio + ')';
+  const text = round.fever ? 'FEVER ×3 · ' + round.fever.toFixed(1) + ' s' : 'FEVER ' + charge + ' / ' + FEVER_GOAL;
+  if (ui.fever.textContent !== text) ui.fever.textContent = text;
+  ui.needle.hidden = stroke >= 0 || Math.abs(nearest) > .1;
+  if (!ui.needle.hidden) ui.needle.style.left = (50 + nearest * 500) + '%';
+}
 
 function pressRam() {
   if (stroke >= 0) return;
+  scored = false;
   sfx.unlock(); // trình duyệt chỉ cho phát âm sau thao tác của người chơi
   stroke = 0; impacted = false; strokeHits.clear();
 }
 
 // ---------- Hạt: nước ngọt bắn ra + mảnh nhôm ----------
 const droplets = new Particles(scene, new THREE.SphereGeometry(1, 8, 6),
-  new THREE.MeshStandardMaterial({ color: 0xe6f6c4, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.7 }), 600);
+  new THREE.MeshStandardMaterial({ roughness: 0.05, transparent: true, opacity: 0.8 }), 600);
+const candy = new Particles(scene, new THREE.IcosahedronGeometry(1, 1),
+  new THREE.MeshStandardMaterial({ roughness: .22 }), 120);
+const confetti = new Particles(scene, new THREE.PlaneGeometry(1, .48),
+  new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), 240, { drag: 2 });
+const fillings = { juice: droplets, candy, confetti };
+const palette = ['#ffe343', '#ff4463', '#29efff', '#b86aff', '#84ff58'].map(hex => new THREE.Color(hex));
 const flakes = new Particles(scene, new THREE.PlaneGeometry(1, 0.6),
   new THREE.MeshStandardMaterial({ color: 0xcfd3d8, metalness: 1, roughness: 0.25, side: THREE.DoubleSide }), 80,
   { drag: 1.5, shadows: true });
@@ -486,12 +559,20 @@ const floorY = (p) => {
 };
 const _p = new THREE.Vector3(), _v = new THREE.Vector3();
 function burst(can) {
-  const top = canTop(can.userData.crush);
-  for (let i = 0; i < 90; i++) {           // nước ngọt xì ra từ thân lon theo mọi hướng
+  const { type, radius, crush } = can.userData;
+  const top = canTop(crush, type.height);
+  const effect = type.filling === 'random' ? Object.values(fillings)[Math.floor(Math.random()*3)] : fillings[type.filling];
+  const tint = new THREE.Color(type.accent);
+  const count = effect === candy ? 26 : effect === confetti ? 58 : 90;
+  for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2, sp = 0.4 + Math.random() * 1.4;
-    _p.set(can.position.x + Math.sin(a) * 0.036, BELT_Y + Math.random() * top, can.position.z + Math.cos(a) * 0.036);
+    _p.set(can.position.x + Math.sin(a) * radius, BELT_Y + Math.random() * top, can.position.z + Math.cos(a) * radius);
     _v.set(Math.sin(a) * sp, 0.2 + Math.random() * 1.3, Math.cos(a) * sp);
-    droplets.spawn(_p, _v, 1.2, 0.0012 + Math.random() * 0.0022);
+    if (effect === droplets) effect.spawn(_p, _v, 1.2, .0015 + Math.random() * .003, 0, tint);
+    else {
+      _v.y += effect === confetti ? 1.2 : .5;
+      effect.spawn(_p, _v, 1.5, effect === candy ? .007 : .016, 28, palette[i % palette.length]);
+    }
   }
   for (let i = 0; i < 7; i++) {            // vài mảnh nhôm/sơn bong ra
     const a = Math.random() * Math.PI * 2, sp = 0.3 + Math.random() * 0.9;
@@ -508,23 +589,36 @@ function updateRam(dt) {
   if (stroke < DOWN) { const p = stroke / DOWN; y = RAM_TOP + (RAM_BOTTOM - RAM_TOP) * p * p; } // rơi nhanh dần
   else if (stroke < DOWN + HOLD) y = RAM_BOTTOM;
   else if (stroke < DOWN + HOLD + UP) { const p = (stroke - DOWN - HOLD) / UP; y = RAM_BOTTOM + (RAM_TOP - RAM_BOTTOM) * (1 - (1 - p) ** 3); }
-  else { y = RAM_TOP; stroke = -1; }
+  else {
+    y = RAM_TOP;
+    stroke = -1;
+    if (!scored) miss();
+  }
   ram.position.y = y;
 
   // Ép mọi lon nằm dưới đầu búa
-  const c = crushForHeight(y - HEAD_HALF - BELT_Y);
+
   let gained = 0;
   for (const can of cans) {
-    if (Math.abs(can.position.x) > HIT_ZONE || c <= can.userData.crush) continue;
+    const c = crushForHeight(y - HEAD_HALF - BELT_Y, can.userData.type.height);
+    if (!inRange(can) || c <= can.userData.crush + .002) continue;
     const before = can.userData.crush;
     setCrush(can, c);
     strokeHits.add(can);
     gained = Math.max(gained, c - before);
-    if (before < 0.6 && c >= 0.6) hud.add();
+    if (before < 0.6 && c >= 0.6) {
+      hud.add();
+      scored = true;
+      // Quy vị trí về lúc đầu dập chạm đáy, kể cả khi một khung hình vượt qua mốc đó.
+      const offset = can.position.x + BELT_SPEED * (DOWN - stroke);
+      const { label, points } = round.hit(offset);
+      announce(label + '  +' + points);
+      refreshScore();
+    }
   }
   if (!impacted && y <= RAM_BOTTOM) {
     impacted = true;
-    const touching = cans.some((can) => Math.abs(can.position.x) <= HIT_ZONE);
+    const touching = cans.some(inRange);
     if (strokeHits.size) {                 // ép được lon: "rắc" + nước bắn
       sfx.crush(1);
       for (const can of strokeHits) {
@@ -558,6 +652,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 const gui = new GUI({ title: 'Cài đặt' });
 gui.domElement.id = 'settings';
 gui.close();
+gui.add(selection, 'name', [selection.name, ...models.map(m => m.name)]).name('Lon tiếp theo');
 
 const gfxFolder = gui.addFolder('Đồ họa');
 gfxFolder.add(gfx, 'quality', QUALITY_NAMES).name('Chất lượng').onChange(() => {
@@ -592,8 +687,9 @@ renderer.setAnimationLoop(() => {
   for (const r of rollers) r.rotation.y -= dt * BELT_SPEED / 0.022;
   updateCans(dt);
   updateRam(dt);
+  updateTiming(dt);
   updatePhysics(dt);
-  droplets.update(dt, floorY);
+  for (const effect of Object.values(fillings)) effect.update(dt, floorY);
   flakes.update(dt, floorY);
 
   controls.update();
