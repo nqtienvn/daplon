@@ -1,0 +1,610 @@
+// Giai đoạn 1: dựng cảnh xưởng dập lon. Đơn vị: mét.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import Stats from 'three/addons/libs/stats.module.js';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { deform, crushForHeight, canTop } from './crush.js';
+import { sfx, Particles, sound, saveSound, resetSound } from './fx.js';
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+
+await RAPIER.init();
+
+const BELT_Y = 0.8;          // mặt băng chuyền
+const BELT_LEN = 1.6;
+const BELT_W = 0.16;
+const BELT_SPEED = 0.2;      // m/s, lon và dây đai chạy cùng tốc độ
+
+// ---------- Renderer, camera ----------
+// ponytail: WebGLRenderer (GPU) thay vì WebGPURenderer: chạy mọi trình duyệt, đủ cho PBR + hậu kỳ; đổi khi cần compute shader.
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 50);
+camera.position.set(0.85, 1.4, 1.55);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0.4, 0.6, 0);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.minDistance = 0.25;
+controls.maxDistance = 3;
+
+const stats = new Stats();
+Object.assign(stats.dom.style, { display: 'none', top: 'auto', bottom: '8px' }); // bật trong Cài đặt › Đồ họa › Hiện FPS
+document.body.appendChild(stats.dom);
+
+// ---------- Tải asset ----------
+const manager = new THREE.LoadingManager(() => {
+  const el = document.getElementById('loading');
+  el.style.opacity = 0;
+  setTimeout(() => el.remove(), 400);
+});
+const gltf = new GLTFLoader(manager);
+
+new RGBELoader(manager).load('assets/hdri/workshop_2k.hdr', (tex) => {
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  scene.environment = tex;
+  scene.background = tex;
+  scene.backgroundBlurriness = 0.35;
+  scene.backgroundIntensity = 0.55;
+});
+
+const shadowAll = (obj) => obj.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
+
+// ---------- Vật liệu ----------
+const steel = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 1, roughness: 0.32 });
+const darkSteel = new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.8, roughness: 0.45 });
+const paintYellow = new THREE.MeshStandardMaterial({ color: 0xe0a815, metalness: 0.1, roughness: 0.45 });
+const plate = new THREE.MeshStandardMaterial({ color: 0x777777, metalness: 1, roughness: 0.4 }); // thay bằng metal_plate khi tải xong
+
+gltf.load('assets/metal_plate/metal_plate_1k.gltf', (g) => {
+  g.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const m = o.material;
+    for (const k of ['map', 'normalMap', 'roughnessMap']) {
+      if (!m[k]) continue;
+      m[k].wrapS = m[k].wrapT = THREE.RepeatWrapping;
+      plate[k] = m[k];
+    }
+    plate.color.set(0xffffff);
+    plate.metalness = 0.9;
+    plate.needsUpdate = true;
+  });
+});
+
+// ---------- Sàn ----------
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(8, 8),
+  new THREE.MeshStandardMaterial({ color: 0x3c3d3f, roughness: 0.85, metalness: 0 }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+// ---------- Băng chuyền ----------
+const conveyor = new THREE.Group();
+scene.add(conveyor);
+
+function beltTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const x = c.getContext('2d');
+  x.fillStyle = '#1b1b1c'; x.fillRect(0, 0, 256, 64);
+  for (let i = 0; i < 256; i += 16) { x.fillStyle = '#2a2a2c'; x.fillRect(i, 0, 5, 64); }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(10, 1);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const beltTex = beltTexture();
+const belt = new THREE.Mesh(new THREE.BoxGeometry(BELT_LEN, 0.012, BELT_W),
+  new THREE.MeshStandardMaterial({ map: beltTex, roughness: 0.92, metalness: 0 }));
+belt.position.y = BELT_Y - 0.006;
+conveyor.add(belt);
+
+const frameGeo = new THREE.BoxGeometry(BELT_LEN + 0.04, 0.05, 0.015);
+for (const z of [-1, 1]) {
+  const rail = new THREE.Mesh(frameGeo, paintYellow);
+  rail.position.set(0, BELT_Y - 0.02, z * (BELT_W / 2 + 0.01));
+  conveyor.add(rail);
+}
+const rollers = [];
+for (const x of [-1, 1]) {
+  const r = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, BELT_W + 0.005, 32), steel);
+  r.rotation.x = Math.PI / 2;
+  r.position.set(x * BELT_LEN / 2, BELT_Y - 0.02, 0);
+  conveyor.add(r);
+  rollers.push(r);
+}
+const legGeo = new THREE.BoxGeometry(0.04, BELT_Y - 0.04, 0.04);
+for (const x of [-0.7, 0.7]) for (const z of [-1, 1]) {
+  const leg = new THREE.Mesh(legGeo, darkSteel);
+  leg.position.set(x, (BELT_Y - 0.04) / 2, z * (BELT_W / 2 + 0.01));
+  conveyor.add(leg);
+}
+shadowAll(conveyor);
+
+// ---------- Máy dập (dựng bằng code để giai đoạn 2 cho búa chuyển động) ----------
+const press = new THREE.Group();
+scene.add(press);
+
+// Khung chữ C (cột phía sau) để mặt trước thoáng, nhìn rõ lon bị dập
+const anvil = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.36), plate);
+anvil.position.set(0, BELT_Y - 0.07, -0.04);
+press.add(anvil);
+const column = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.66, 0.08), paintYellow);
+column.position.set(0, BELT_Y + 0.2, -0.2);
+press.add(column);
+const beam = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.4), paintYellow);
+beam.position.set(0, BELT_Y + 0.5, -0.06);
+press.add(beam);
+const GUIDE_Z = BELT_W / 2 + 0.04; // ngoài mép băng chuyền, lon chạy lọt giữa hai thanh
+for (const z of [-1, 1]) { // hai thanh dẫn hướng hai bên băng chuyền, từ đe lên dầm
+  const g = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.5, 16), steel);
+  g.position.set(0, BELT_Y + 0.205, z * GUIDE_Z);
+  press.add(g);
+}
+const cylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.14, 48), darkSteel);
+cylinder.position.set(0, BELT_Y + 0.61, 0);
+press.add(cylinder);
+
+// Búa: piston + đầu dập, gom thành một nhóm để giai đoạn 2 chỉ đổi position.y
+const ram = new THREE.Group();
+const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.3, 32), steel);
+rod.position.y = 0.15;
+const head = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.035, 0.11), steel);
+const guide = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, GUIDE_Z * 2 + 0.03), darkSteel);
+guide.position.y = 0.03;
+ram.add(rod, head, guide);
+ram.position.set(0, BELT_Y + 0.2, 0); // đáy đầu dập cao hơn lon ~6cm
+press.add(ram);
+shadowAll(press);
+
+// ---------- Lon nước ngọt 330ml (Ø66 × 115 mm) ----------
+// ponytail: một lưới LatheGeometry duy nhất, giai đoạn 2 biến dạng trực tiếp lưới này.
+function canProfile() {
+  const p = [
+    [0, 0.010], [0.012, 0.009], [0.020, 0.006], [0.024, 0.002], [0.026, 0], [0.028, 0.001],
+    [0.031, 0.005], [0.033, 0.011],
+  ];
+  const bodyStart = p.length;
+  for (let y = 0.014; y <= 0.1001; y += 0.004) p.push([0.033, y]);
+  const bodyEnd = p.length - 1;
+  p.push([0.0322, 0.104], [0.030, 0.108], [0.0278, 0.1115], [0.0272, 0.1135],
+    [0.0284, 0.1145], [0.0286, 0.1152], [0.0278, 0.1158], [0.0262, 0.1150],
+    [0.0255, 0.1100], [0.020, 0.1095], [0, 0.1095]);
+  return { pts: p.map(([r, y]) => new THREE.Vector2(r, y)), bodyStart, bodyEnd };
+}
+
+function canTextures(vStart, vEnd) {
+  const W = 1024, H = 1024;
+  const color = document.createElement('canvas');
+  const metal = document.createElement('canvas');
+  color.width = metal.width = W; color.height = metal.height = H;
+  const c = color.getContext('2d');
+  const m = metal.getContext('2d');
+  // Canvas: y=0 ở trên; texture flipY nên v=0 (đáy lon) ở dưới cùng canvas.
+  const top = H * (1 - vEnd), bottom = H * (1 - vStart), h = bottom - top;
+
+  c.fillStyle = '#c9ccd0'; c.fillRect(0, 0, W, H); // nhôm trần
+  m.fillStyle = '#fff'; m.fillRect(0, 0, W, H);    // metalness 1
+
+  // Nhãn tự thiết kế: thương hiệu "BẸP!" (không dùng nhãn hiệu thật)
+  const g = c.createLinearGradient(0, top, 0, bottom);
+  g.addColorStop(0, '#0d2b4e'); g.addColorStop(1, '#091a30');
+  c.fillStyle = g; c.fillRect(0, top, W, h);
+  c.fillStyle = '#f5c518';
+  c.beginPath();
+  c.moveTo(0, top + h * 0.62);
+  for (let x = 0; x <= W; x += 8) c.lineTo(x, top + h * (0.62 + 0.06 * Math.sin(x / W * Math.PI * 4)));
+  c.lineTo(W, top + h * 0.78);
+  for (let x = W; x >= 0; x -= 8) c.lineTo(x, top + h * (0.78 + 0.05 * Math.sin(x / W * Math.PI * 4 + 1)));
+  c.fill();
+  c.fillStyle = '#ffffff';
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const cx of [W * 0.25, W * 0.75]) {
+    c.font = `900 ${h * 0.26}px system-ui, sans-serif`;
+    c.fillText('BẸP!', cx, top + h * 0.33);
+    c.font = `600 ${h * 0.07}px system-ui, sans-serif`;
+    c.fillText('SODA CHANH · 330ml', cx, top + h * 0.5);
+  }
+  c.fillStyle = '#c9ccd0'; // hai viền nhôm trần mép nhãn
+  c.fillRect(0, top, W, h * 0.03); c.fillRect(0, bottom - h * 0.03, W, h * 0.03);
+
+  // Mực in là sơn, không phải kim loại: metalness thấp hơn ở vùng nhãn
+  m.fillStyle = '#4d4d4d'; m.fillRect(0, top + h * 0.03, W, h * 0.94);
+
+  const map = new THREE.CanvasTexture(color);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const metalnessMap = new THREE.CanvasTexture(metal);
+  return { map, metalnessMap };
+}
+
+const { pts, bodyStart, bodyEnd } = canProfile();
+const canGeo = new THREE.LatheGeometry(pts, 96);
+const canMat = new THREE.MeshPhysicalMaterial({
+  ...canTextures(bodyStart / (pts.length - 1), bodyEnd / (pts.length - 1)),
+  metalness: 1, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.06,
+});
+
+const canSrc = canGeo.attributes.position.array;
+let seedCounter = 1;
+
+function makeCan() {
+  const can = new THREE.Mesh(canGeo.clone(), canMat); // mỗi lon một lưới riêng để bẹp riêng
+  can.castShadow = can.receiveShadow = true;
+  can.userData = { crush: 0, seed: seedCounter++ };
+  return can;
+}
+function setCrush(can, c) {
+  if (c <= can.userData.crush + 0.002) return; // biến dạng dẻo: chỉ bẹp thêm, không bật lại
+  can.userData.crush = c;
+  const pos = can.geometry.attributes.position;
+  deform(canSrc, pos.array, c, can.userData.seed);
+  pos.needsUpdate = true;
+  can.geometry.computeVertexNormals();
+  can.geometry.computeBoundingSphere();
+}
+
+// ---------- Lon chạy trên băng chuyền ----------
+const cans = [];
+let nextSpawn = 0;
+function spawnCan(x) {
+  const can = makeCan();
+  can.position.set(x, BELT_Y, (Math.random() - 0.5) * 0.02);
+  can.rotation.y = Math.random() * Math.PI * 2;
+  scene.add(can);
+  cans.push(can);
+}
+function updateCans(dt) {
+  for (const can of cans) can.position.x += BELT_SPEED * dt;
+  // Gần cuối băng: giao lon cho vật lý để nó tự lật qua con lăn và rơi vào thùng, giữ nguyên hình bẹp
+  while (cans.length && cans[0].position.x > BELT_LEN / 2 - 0.04) toPhysics(cans.shift());
+  const last = cans[cans.length - 1];
+  if (!last || last.position.x > -BELT_LEN / 2 + 0.05 + nextSpawn) {
+    spawnCan(-BELT_LEN / 2 + 0.05);
+    nextSpawn = 0.16 + Math.random() * 0.22; // khoảng cách lon kế tiếp
+  }
+}
+// Sinh từ trước ra sau: cans[0] luôn là lon gần cuối băng nhất (updateCans dựa vào thứ tự này)
+for (let x = 0; x >= -0.75; x -= 0.25) spawnCan(x);
+
+// ---------- Vật lý (Rapier) + thùng hứng lon ở cuối băng ----------
+const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+const staticCollider = (desc) => world.createCollider(desc.setFriction(0.6));
+staticCollider(RAPIER.ColliderDesc.cuboid(4, 0.05, 4).setTranslation(0, -0.05, 0)); // sàn
+// Mặt băng không ma sát: lon trượt tiếp với vận tốc băng chuyền rồi lật qua mép
+world.createCollider(RAPIER.ColliderDesc.cuboid(BELT_LEN / 2, 0.006, BELT_W / 2)
+  .setTranslation(0, BELT_Y - 0.006, 0).setFriction(0)
+  .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)); // mặc định lấy trung bình với lon ⇒ lon bị hãm, kẹt ở mép
+// ponytail: không có collider con lăn: nó nhô cao hơn mặt băng 2 mm và đẩy lon lùi lại; mép hộp băng đủ để lon lật qua.
+
+const BIN = { x: BELT_LEN / 2 + 0.16, z: 0, w: 0.44, d: 0.36, y0: 0.08, h: 0.42, t: 0.012, front: 0.18 };
+const bin = new THREE.Group();
+scene.add(bin);
+// Mỗi tấm thùng vừa là mesh vừa là collider. hVisual < h: vách trước thấp để nhìn thấy lon trong thùng.
+function binPanel(w, h, d, x, y, z, hVisual = h) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, hVisual, d), plate);
+  m.position.set(x, y - (h - hVisual) / 2, z);
+  bin.add(m);
+  staticCollider(RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setTranslation(x, y, z));
+}
+{
+  const { x, z, w, d, y0, h, t, front } = BIN;
+  binPanel(w + 2 * t, t, d + 2 * t, x, y0 - t / 2, z);                         // đáy
+  binPanel(t, h, d + 2 * t, x - w / 2 - t / 2, y0 + h / 2, z);                  // vách trái
+  binPanel(t, h, d + 2 * t, x + w / 2 + t / 2, y0 + h / 2, z);                  // vách phải
+  binPanel(w, h, t, x, y0 + h / 2, z - d / 2 - t / 2);                           // vách sau
+  // ponytail: vách trước va chạm cao bằng các vách khác nhưng chỉ vẽ thấp; thùng ít khi đầy quá vạch nhờ giới hạn MAX_BIN.
+  binPanel(w, h, t, x, y0 + h / 2, z + d / 2 + t / 2, front);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.03, y0 - t, 0.03), darkSteel);
+    leg.position.set(x + sx * (w / 2 - 0.02), (y0 - t) / 2, z + sz * (d / 2 - 0.02));
+    bin.add(leg);
+  }
+}
+shadowAll(bin);
+
+const MAX_BIN = 45; // số lon tối đa giữ trong thùng, quá thì bỏ lon cũ nhất
+const falling = [];
+function toPhysics(can) {
+  const { x, y, z } = can.position;
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+    .setTranslation(x, y, z).setRotation(can.quaternion)
+    .setLinvel(BELT_SPEED, 0, 0).setCcdEnabled(true));
+  // Collider là bao lồi của chính lưới lon (đã bẹp hay chưa) nên lon rơi đúng hình đang có
+  const desc = RAPIER.ColliderDesc.convexHull(can.geometry.attributes.position.array)
+    ?? RAPIER.ColliderDesc.cylinder(0.058, 0.033).setTranslation(0, 0.058, 0);
+  world.createCollider(desc.setMass(0.015).setFriction(0.5).setRestitution(0.25), body);
+  falling.push({ can, body });
+  while (falling.length > MAX_BIN) {
+    const old = falling.shift();
+    world.removeRigidBody(old.body);
+    scene.remove(old.can);
+    old.can.geometry.dispose();
+  }
+}
+
+const STEP = 1 / 60;
+let physAcc = 0;
+function updatePhysics(dt) {
+  physAcc += dt;
+  while (physAcc >= STEP) { world.step(); physAcc -= STEP; }
+  for (const { can, body } of falling) {
+    can.position.copy(body.translation());
+    can.quaternion.copy(body.rotation());
+  }
+}
+
+// ---------- Đồ trang trí CC0 (Poly Haven) ----------
+gltf.load('assets/metal_trash_can/metal_trash_can_1k.gltf', (g) => {
+  g.scene.traverse((o) => { if (o.name.includes('rust')) o.visible = false; }); // giữ bản sạch
+  g.scene.position.set(1.55, 0, -0.35);
+  shadowAll(g.scene);
+  scene.add(g.scene);
+});
+gltf.load('assets/drill_press_01/drill_press_01_1k.gltf', (g) => {
+  g.scene.position.set(-1.05, 0, -0.45);
+  g.scene.rotation.y = 0.6;
+  shadowAll(g.scene);
+  scene.add(g.scene);
+});
+gltf.load('assets/russian_food_cans_01/russian_food_cans_01_1k.gltf', (g) => {
+  g.scene.position.set(1.4, 0, 0.4);
+  shadowAll(g.scene);
+  scene.add(g.scene);
+});
+
+// ---------- Đèn (bổ sung cho HDRI, để có bóng đổ rõ) ----------
+const key = new THREE.DirectionalLight(0xfff4e0, 2.2);
+key.position.set(1.2, 2.4, 1.0);
+key.target.position.set(0, BELT_Y, 0);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -1.4, right: 1.4, top: 1.4, bottom: -1.4, near: 0.5, far: 5 });
+key.shadow.bias = -0.0002;
+key.shadow.normalBias = 0.01;
+key.shadow.radius = 4;
+scene.add(key, key.target);
+
+// ---------- Hậu kỳ ----------
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const ao = new GTAOPass(scene, camera, innerWidth, innerHeight); // bóng tối ở khe, góc (chỉ mức Cao)
+composer.addPass(ao);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.12, 0.4, 0.92);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// Vừa khung hình: màn dọc (điện thoại) mở rộng góc nhìn để vẫn thấy cả máy dập lẫn thùng
+const H_HALF = Math.atan(Math.tan(THREE.MathUtils.degToRad(35 / 2)) * 16 / 9); // bề ngang thấy được ở màn 16:9
+function fit() {
+  camera.aspect = innerWidth / innerHeight;
+  const fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(H_HALF) / camera.aspect));
+  camera.fov = THREE.MathUtils.clamp(fov, 35, 75);
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+}
+addEventListener('resize', fit);
+
+// ---------- Mức chất lượng ----------
+const QUALITY = {
+  'Thấp': { pr: 1, shadow: 1024, bloom: false, ao: false },
+  'Vừa': { pr: 1.5, shadow: 2048, bloom: true, ao: false },
+  'Cao': { pr: 2, shadow: 4096, bloom: true, ao: true },
+};
+const QUALITY_NAMES = Object.keys(QUALITY);
+const gfx = {
+  // Người chơi chọn thì nhớ; chưa chọn thì điện thoại bắt đầu ở Thấp, máy tính ở Vừa, rồi tự hạ nếu chậm
+  quality: localStorage.getItem('dapLon.quality') || (matchMedia('(pointer: coarse)').matches ? 'Thấp' : 'Vừa'),
+  fps: false,
+};
+function applyQuality() {
+  const q = QUALITY[gfx.quality];
+  const pr = Math.min(devicePixelRatio, q.pr);
+  renderer.setPixelRatio(pr);
+  composer.setPixelRatio(pr);
+  key.shadow.mapSize.set(q.shadow, q.shadow);
+  key.shadow.map?.dispose();
+  key.shadow.map = null; // three.js tạo lại shadow map theo kích thước mới
+  bloom.enabled = q.bloom;
+  ao.enabled = q.ao;
+  fit();
+}
+applyQuality();
+
+// Tự hạ một mức khi FPS trung bình < 45 (bỏ 3 giây đầu lúc đang tải); thôi khi người chơi đã tự chọn
+let perfT = -3, perfFrames = 0;
+function autoQuality(realDt) {
+  if (localStorage.getItem('dapLon.quality') || document.hidden) return;
+  perfT += realDt;
+  if (perfT < 0) return;
+  perfFrames++;
+  if (perfT < 4) return;
+  const fps = perfFrames / perfT;
+  perfT = 0; perfFrames = 0;
+  const i = QUALITY_NAMES.indexOf(gfx.quality);
+  if (fps < 45 && i > 0) {
+    gfx.quality = QUALITY_NAMES[i - 1];
+    applyQuality();
+    gui.controllersRecursive().forEach((c) => c.updateDisplay());
+  }
+}
+
+// ---------- HUD + bộ đếm ----------
+const hud = {
+  el: document.getElementById('count'),
+  n: Number(localStorage.getItem('dapLon.count')) || 0,
+  add() { this.n++; localStorage.setItem('dapLon.count', this.n); this.show(); },
+  show() { this.el.textContent = `Đã dập: ${this.n.toLocaleString('vi-VN')} lon`; },
+};
+hud.show();
+
+// ---------- Búa dập ----------
+const RAM_TOP = ram.position.y;
+const HEAD_HALF = 0.0175;
+const RAM_BOTTOM = BELT_Y + 0.032 + HEAD_HALF;  // đáy đầu búa dừng ở 3,2 cm trên băng chuyền
+const DOWN = 0.11, HOLD = 0.05, UP = 0.28;       // giây
+const HIT_ZONE = 0.088;                          // nửa bề rộng đầu búa + bán kính lon
+let stroke = -1;      // -1: búa đang nghỉ; còn lại là thời gian từ lúc bấm
+let impacted = false;
+let freeze = 0;       // hit-stop
+let trauma = 0;       // độ rung máy quay, 0..1
+
+const strokeHits = new Set(); // lon bị ép thêm trong cú dập này
+
+function pressRam() {
+  if (stroke >= 0) return;
+  sfx.unlock(); // trình duyệt chỉ cho phát âm sau thao tác của người chơi
+  stroke = 0; impacted = false; strokeHits.clear();
+}
+
+// ---------- Hạt: nước ngọt bắn ra + mảnh nhôm ----------
+const droplets = new Particles(scene, new THREE.SphereGeometry(1, 8, 6),
+  new THREE.MeshStandardMaterial({ color: 0xe6f6c4, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.7 }), 600);
+const flakes = new Particles(scene, new THREE.PlaneGeometry(1, 0.6),
+  new THREE.MeshStandardMaterial({ color: 0xcfd3d8, metalness: 1, roughness: 0.25, side: THREE.DoubleSide }), 80,
+  { drag: 1.5, shadows: true });
+const floorY = (p) => {
+  if (Math.abs(p.x) <= BELT_LEN / 2 && Math.abs(p.z) <= BELT_W / 2) return BELT_Y;
+  if (Math.abs(p.x - BIN.x) <= BIN.w / 2 && Math.abs(p.z - BIN.z) <= BIN.d / 2) return BIN.y0;
+  return 0;
+};
+const _p = new THREE.Vector3(), _v = new THREE.Vector3();
+function burst(can) {
+  const top = canTop(can.userData.crush);
+  for (let i = 0; i < 90; i++) {           // nước ngọt xì ra từ thân lon theo mọi hướng
+    const a = Math.random() * Math.PI * 2, sp = 0.4 + Math.random() * 1.4;
+    _p.set(can.position.x + Math.sin(a) * 0.036, BELT_Y + Math.random() * top, can.position.z + Math.cos(a) * 0.036);
+    _v.set(Math.sin(a) * sp, 0.2 + Math.random() * 1.3, Math.cos(a) * sp);
+    droplets.spawn(_p, _v, 1.2, 0.0012 + Math.random() * 0.0022);
+  }
+  for (let i = 0; i < 7; i++) {            // vài mảnh nhôm/sơn bong ra
+    const a = Math.random() * Math.PI * 2, sp = 0.3 + Math.random() * 0.9;
+    _p.set(can.position.x + Math.sin(a) * 0.04, BELT_Y + top, can.position.z + Math.cos(a) * 0.04);
+    _v.set(Math.sin(a) * sp, 0.6 + Math.random() * 1.0, Math.cos(a) * sp);
+    flakes.spawn(_p, _v, 1.6, 0.003 + Math.random() * 0.004, 25);
+  }
+}
+
+function updateRam(dt) {
+  if (stroke < 0) return;
+  stroke += dt;
+  let y;
+  if (stroke < DOWN) { const p = stroke / DOWN; y = RAM_TOP + (RAM_BOTTOM - RAM_TOP) * p * p; } // rơi nhanh dần
+  else if (stroke < DOWN + HOLD) y = RAM_BOTTOM;
+  else if (stroke < DOWN + HOLD + UP) { const p = (stroke - DOWN - HOLD) / UP; y = RAM_BOTTOM + (RAM_TOP - RAM_BOTTOM) * (1 - (1 - p) ** 3); }
+  else { y = RAM_TOP; stroke = -1; }
+  ram.position.y = y;
+
+  // Ép mọi lon nằm dưới đầu búa
+  const c = crushForHeight(y - HEAD_HALF - BELT_Y);
+  let gained = 0;
+  for (const can of cans) {
+    if (Math.abs(can.position.x) > HIT_ZONE || c <= can.userData.crush) continue;
+    const before = can.userData.crush;
+    setCrush(can, c);
+    strokeHits.add(can);
+    gained = Math.max(gained, c - before);
+    if (before < 0.6 && c >= 0.6) hud.add();
+  }
+  if (!impacted && y <= RAM_BOTTOM) {
+    impacted = true;
+    const touching = cans.some((can) => Math.abs(can.position.x) <= HIT_ZONE);
+    if (strokeHits.size) {                 // ép được lon: "rắc" + nước bắn
+      sfx.crush(1);
+      for (const can of strokeHits) {
+        if (can.userData.burst) continue;
+        can.userData.burst = true;           // mỗi lon chỉ xì ga một lần
+        burst(can);
+      }
+      navigator.vibrate?.(45);
+    } else sfx.clank(touching ? 0.6 : 1);  // nện vào lon đã dẹt, hoặc hụt
+    freeze = strokeHits.size ? 0.07 : 0.03;
+    trauma = Math.min(1, trauma + (strokeHits.size ? 0.55 : touching ? 0.3 : 0.2));
+    if (!strokeHits.size) navigator.vibrate?.(20);
+  } else if (gained > 0) trauma = Math.min(1, trauma + gained * 0.4);
+}
+
+// Input: phím Space, nút DẬP, hoặc chạm/nhấp nhanh vào cảnh (kéo thì xoay camera)
+addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' || e.repeat || e.target.closest?.('.lil-gui')) return; // Space trên bảng chỉnh thì để bảng xử lý
+  e.preventDefault();
+  pressRam();
+});
+document.getElementById('press').addEventListener('pointerdown', (e) => { e.preventDefault(); pressRam(); });
+let down = null;
+renderer.domElement.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && performance.now() - down.t < 300) pressRam();
+  down = null;
+});
+
+// ---------- Bảng cài đặt (góc trái, bấm tiêu đề để mở) ----------
+const gui = new GUI({ title: 'Cài đặt' });
+gui.domElement.id = 'settings';
+gui.close();
+
+const gfxFolder = gui.addFolder('Đồ họa');
+gfxFolder.add(gfx, 'quality', QUALITY_NAMES).name('Chất lượng').onChange(() => {
+  localStorage.setItem('dapLon.quality', gfx.quality);
+  applyQuality();
+});
+gfxFolder.add(gfx, 'fps').name('Hiện FPS').onChange((v) => { stats.dom.style.display = v ? '' : 'none'; });
+
+const snd = gui.addFolder('Âm thanh');
+snd.onChange(saveSound);
+snd.add(sound, 'master', 0, 1, 0.05).name('Tổng');
+snd.add(sound, 'thump', 0, 2, 0.05).name('Cộp (búa)');
+snd.add(sound, 'crinkle', 0, 2, 0.05).name('Rắc (nhôm nhăn)');
+snd.add(sound, 'clank', 0, 2, 0.05).name('Cạch (hụt)');
+snd.add(sound, 'pitch', 0.5, 1.8, 0.05).name('Cao độ');
+const test = {
+  'Nghe: dập': () => sfx.crush(1),
+  'Nghe: hụt': () => sfx.clank(1),
+  'Về mặc định': () => { resetSound(); snd.controllersRecursive().forEach((c) => c.updateDisplay()); },
+};
+for (const k in test) snd.add(test, k);
+snd.close();
+
+// ---------- Vòng lặp ----------
+const clock = new THREE.Clock();
+const shake = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  const realDt = Math.min(clock.getDelta(), 0.05);
+  let dt = realDt;
+  if (freeze > 0) { freeze -= dt; dt = 0; } // hit-stop: dừng hình khoảnh khắc chạm
+  beltTex.offset.x -= dt * BELT_SPEED / BELT_LEN * beltTex.repeat.x;
+  for (const r of rollers) r.rotation.y -= dt * BELT_SPEED / 0.022;
+  updateCans(dt);
+  updateRam(dt);
+  updatePhysics(dt);
+  droplets.update(dt, floorY);
+  flakes.update(dt, floorY);
+
+  controls.update();
+  const amp = trauma * trauma * 0.012;
+  shake.set((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
+  camera.position.add(shake);
+  composer.render();
+  camera.position.sub(shake);
+  trauma = Math.max(0, trauma - 2.5 * realDt); // rung tắt dần, kể cả lúc hit-stop
+  autoQuality(realDt);
+  stats.update();
+});
+
+window.__scene = scene; // debug
