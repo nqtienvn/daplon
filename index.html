@@ -35,6 +35,7 @@
   <nav>
     <button id="view" aria-label="Đổi góc máy" title="Đổi góc máy"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg></button>
     <button id="gear" aria-label="Cài đặt" title="Cài đặt" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></svg></button>
+    <button id="pause" aria-label="Tạm dừng" title="Tạm dừng (P)"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg></button>
   </nav>
 </header>
 <footer>
@@ -56,6 +57,16 @@
   <h1 id="result-title">Hết lượt!</h1>
   <p id="summary"></p>
   <button id="retry" autofocus>Chơi lại</button>
+  <button id="endSettings">Cài đặt</button>
+</dialog>
+<dialog id="paused" aria-labelledby="pause-title">
+  <small>BẸP! · XƯỞNG DẬP LON</small>
+  <h1 id="pause-title">Tạm dừng</h1>
+  <button id="resume" autofocus>Tiếp tục</button>
+</dialog>
+<dialog id="options" aria-label="Cài đặt">
+  <div id="optionsPanel"></div>
+  <button id="done">Xong</button>
 </dialog>
 <div id="loading">Đang tải xưởng…</div>
 <script type="module" src="main.js"></script>

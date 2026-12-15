@@ -35,23 +35,35 @@ for (const type of models) {
   const radius = shapeCan(base, type, CAN_HEIGHT, BODY_BOTTOM, BODY_TOP);
   assert.ok(radius > 0 && radius < .07 && type.height < .1825, type.name);
   const result = new Float32Array(base.length);
-  const outline = silhouette(base.subarray(6), 1, 96);
+  // LatheGeometry nhóm đỉnh theo góc, mỗi góc gồm đủ các tầng thân.
+  const columns = new Float32Array(96 * 25 * 3);
+  for (let i = 0; i < 96; i++) for (let j = 0; j <= 24; j++) {
+    const k = 6 + (j * 96 + i) * 3;
+    columns.set(base.subarray(k, k+3), (i * 25 + j) * 3);
+  }
+  const outline = silhouette(columns, 25, 96);
   for (const yaw of [0, .71, Math.PI / 2]) {
-    const partial = contactPatch(base, outline, HALF_PRESS, 0, yaw);
-    partial.depth = new Float32Array(base.length / 3);
-    const dented = base.slice();
-    deform(base, dented, 1, 7, type, partial);
-    for (let i = 6; i < base.length; i += 3) {
-      const x = base[i] * Math.cos(yaw) + base[i+2] * Math.sin(yaw);
-      if (x > .005) {
-        assert.equal(dented[i], base[i]);
-        assert.equal(dented[i+1], base[i+1]);
-        assert.equal(dented[i+2], base[i+2]);
-      } else if (x < 0) assert.ok(dented[i+1] <= MIN_HEIGHT + 1e-6, type.name);
+    for (const side of [-1, 1]) {
+      const partial = contactPatch(outline, side * HALF_PRESS, 0, yaw);
+      const dented = base.slice();
+      deform(base, dented, 1, 7, type, partial);
+      assert.ok(dented.every(Number.isFinite));
+      assert.equal(dented[1], 0);
+      const along = i => side * (dented[i] * Math.cos(yaw) + dented[i+2] * Math.sin(yaw));
+      assert.ok(along(3) > .01, 'Nắp nghiêng ra xa đầu dập');
+      assert.ok(dented[4] > MIN_HEIGHT && dented[4] < type.height);
+      for (let i = 6; i < base.length; i += 3) {
+        // Độ cao không được nhảy vọt ở sát mép hoặc xuyên mặt dập.
+        assert.ok(dented[i+1] <= MIN_HEIGHT + Math.max(0, along(i)) * 1.25 + 1e-6, type.name);
+      }
+      const saved = dented.slice();
+      deform(base, dented, .35, 7, type, partial);
+      assert.deepEqual(dented, saved, 'Không bật lại khi đầu dập nâng lên');
+      const next = contactPatch(outline, 0, 0, yaw);
+      next.previous = saved;
+      deform(base, dented, 1, 7, type, next);
+      for (let i = 1; i < dented.length; i += 3) assert.ok(dented[i] <= saved[i]);
     }
-    const saved = dented.slice();
-    deform(base, dented, .35, 7, type, partial);
-    assert.deepEqual(dented, saved, 'Không bật lại khi đầu dập nâng lên');
   }
   for (const fraction of [0, .3, .6, 1]) {
     deform(base, result, fraction, 7, type);
@@ -68,5 +80,5 @@ for (const type of models) {
 const square = [[-.03,-.03], [.03,-.03], [.03,.03], [-.03,.03]];
 for (const [x,z,ratio] of [[0,0,1], [HALF_PRESS,0,.5], [-HALF_PRESS,0,.5],
   [HALF_PRESS,HALF_PRESS,.25], [.1,0,0]]) {
-  assert.ok(Math.abs(contactPatch(src, square, x, z, 0).coverage - ratio) < 1e-6);
+  assert.ok(Math.abs(contactPatch(square, x, z, 0).coverage - ratio) < 1e-6);
 }

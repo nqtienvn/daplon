@@ -11,23 +11,27 @@ export const crushForHeight = (h, height = CAN_HEIGHT) =>
 
 // seed: mỗi lon một kiểu nếp gấp. src/dst: mảng vị trí xyz (dst cùng độ dài).
 export function deform(src, dst, c, seed, { height = CAN_HEIGHT, mode = 'fold' } = {}, contact) {
+  if (contact) {
+    if (!contact.coverage || c <= (contact.peak ?? 0)) return;
+    contact.peak = c;
+  }
   const bottom = BODY_BOTTOM * height / CAN_HEIGHT;
   const top = BODY_TOP * height / CAN_HEIGHT;
   const drop = (height - MIN_HEIGHT) * c;
   // Giữ chiều cao thân dương ngay cả với lon cao có hai vành dày.
   const compression = Math.min(drop, (top - bottom) * .94);
   const full = !contact || contact.coverage >= .999;
+  // Lực lệch tâm làm các vòng thân trượt dần ra phía tự do, nắp nghiêng theo.
+  const free = full ? 0 : 1 - contact.coverage;
+  const skew = 4 * free * (1 - free);
+  const shift = full ? 0 : Math.min(.78 * contact.radius, .32 * height) * skew;
+  const tilt = full ? 0 : Math.min(1.25, (height - MIN_HEIGHT) * .65 / contact.radius);
   const angle = mode === 'twist' && full ? c * 1.8 : 0;
   const lobes = 3 + (seed % 4);                 // 3..6 thùy quanh thân
   const ph = seed * 1.7, ph2 = seed * 2.3;
   const lean = Math.sin(seed) * (mode === 'bend' ? .018 : .006) * c;       // lệch ngang nhẹ, lon bẹp không bao giờ thẳng
   for (let i = 0; i < src.length; i += 3) {
     const x = src[i], y = src[i + 1], z = src[i + 2];
-    const w = contact ? contact.weights[i / 3] : 1;
-    if (contact) {
-      if (!w || c * w <= contact.depth[i / 3]) continue;
-      contact.depth[i / 3] = c * w;
-    }
     if (y <= bottom) { dst[i] = x; dst[i + 1] = y; dst[i + 2] = z; continue; }
     const t = Math.min(1, (y - bottom) / (top - bottom));
     const env = t === 1 ? 0 : Math.sqrt(Math.sin(Math.PI * t));
@@ -38,13 +42,42 @@ export function deform(src, dst, c, seed, { height = CAN_HEIGHT, mode = 'fold' }
     if (mode === 'flat') bulge = .37 + .05 * lobe;
     if (mode === 'bend') bulge = .19 * folds + .1 * lobe;
     if (mode === 'twist') bulge = .2 + .15 * Math.cos(5 * a + t * 9);
-    const k = 1 + w * c * env * bulge * (full ? 1 : .65);
-    const bend = mode === 'bend' && full ? .023 * c * env * Math.cos(seed) : 0;
-    const cos = Math.cos(angle * t), sin = Math.sin(angle * t);
-    dst[i] = (x * cos - z * sin) * k + (full ? lean * t : 0) + bend;
     const lid = Math.max(0, (y - top) / (height - top));
-    dst[i+1] = y - w * (compression * t + (drop - compression) * lid);
-    dst[i+2] = (z * cos + x * sin) * k;
+    const pressedY = y - compression * t - (drop - compression) * lid;
+    if (!full) {
+      const { dx, dz, edge, radius } = contact;
+      const along = x * dx + z * dz;
+      // Thu ngắn hình chiếu của vành khi nắp xoay. Uốn cả thân thay vì cắt dọc theo mép.
+      const move = c * t * (shift * (1.35 - .35*t) - .31 * skew * along);
+      const outside = Math.max(0, along + move - edge);
+      // Nối tiếp tuyến với vùng phẳng, rồi nâng dần theo khoảng cách khỏi mép ép.
+      const ramp = outside * outside / (outside + .18 * radius);
+      const lift = Math.min(.97, tilt * ramp / (height - MIN_HEIGHT));
+      const fold = c * env * (1 - .72 * lift) * (bulge + .09 * Math.sin(t*15 + ph));
+      const u = x * (1 + fold) + dx * move;
+      const v = z * (1 + fold) + dz * move;
+      const clearance = Math.max(0, u * dx + v * dz - edge);
+      const rise = Math.min((y - pressedY) * lift, clearance * tilt);
+      dst[i] = u;
+      dst[i+1] = pressedY + rise;
+      dst[i+2] = v;
+    } else {
+      const k = 1 + c * env * bulge;
+      const bend = mode === 'bend' ? .023 * c * env * Math.cos(seed) : 0;
+      const cos = Math.cos(angle * t), sin = Math.sin(angle * t);
+      dst[i] = (x * cos - z * sin) * k + lean * t + bend;
+      dst[i+1] = pressedY;
+      dst[i+2] = (z * cos + x * sin) * k;
+    }
+    // Cú dập sau chỉ làm móp thêm, không kéo nếp cũ bật lên.
+    const prev = contact?.previous;
+    if (prev) {
+      const extra = Math.max(0, prev[i+1] - dst[i+1]);
+      const blend = Math.min(1, extra / .012);
+      dst[i] = prev[i] + blend * (dst[i] - prev[i]);
+      dst[i+1] = prev[i+1] - extra;
+      dst[i+2] = prev[i+2] + blend * (dst[i+2] - prev[i+2]);
+    }
   }
 }
 
@@ -72,8 +105,8 @@ function area(poly) {
   return Math.abs(sum) / 2;
 }
 
-// Cắt đa giác theo từng cạnh mặt dập, tính diện tích giao và trọng số ép từng đỉnh.
-export function contactPatch(src, outline, x, z, yaw) {
+// Cắt đa giác và đưa hướng mép dập về hệ tọa độ của lon.
+export function contactPatch(outline, x, z, yaw) {
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
   const world = outline.map(([u,v]) => [x + u*cos + v*sin, z + v*cos - u*sin]);
   let patch = world;
@@ -91,13 +124,10 @@ export function contactPatch(src, outline, x, z, yaw) {
     patch = next;
   }
   const coverage = Math.min(1, area(patch) / area(world));
-  const weights = new Float32Array(src.length / 3);
-  if (coverage > 0) for (let i = 0; i < src.length; i += 3) {
-    const u = x + src[i]*cos + src[i+2]*sin;
-    const v = z + src[i+2]*cos - src[i]*sin;
-    // Dải gấp 5 mm ở mép, phần xa hơn không bị kéo theo.
-    const t = Math.max(0, Math.min(1, 1 + (HALF_PRESS - Math.max(Math.abs(u), Math.abs(v))) / .005));
-    weights[i/3] = t*t*(3-2*t);
-  }
-  return { coverage, weights, world, patch };
+  const side = Math.abs(x) >= Math.abs(z);
+  const offset = side ? x : z;
+  const sign = Math.sign(offset) || 1;
+  const dx = sign * (side ? cos : -sin), dz = sign * (side ? sin : cos);
+  const radius = Math.max(...outline.map(([u,v]) => Math.abs(u*dx + v*dz)));
+  return { coverage, world, patch, dx, dz, radius, edge: HALF_PRESS - Math.abs(offset) };
 }

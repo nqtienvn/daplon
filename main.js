@@ -1,5 +1,6 @@
 // Giai đoạn 1: dựng cảnh xưởng dập lon. Đơn vị: mét.
 import * as THREE from 'three';
+import { buildYard } from './yard.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
@@ -22,7 +23,6 @@ const BELT_Y = 0.8;          // mặt băng chuyền
 const BELT_LEN = 1.6;
 const BELT_W = 0.16;
 let round = new Round();
-let running = false;
 
 // ---------- Renderer, camera ----------
 // ponytail: WebGLRenderer (GPU) thay vì WebGPURenderer: chạy mọi trình duyệt, đủ cho PBR + hậu kỳ; đổi khi cần compute shader.
@@ -37,7 +37,7 @@ document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 50);
-camera.position.set(.48, 1.22, 1.02);
+camera.position.set(.48, 1.02, 1.1);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(.04, .85, 0);
 controls.saveState();
@@ -61,9 +61,6 @@ const gltf = new GLTFLoader(manager);
 new RGBELoader(manager).load('assets/hdri/workshop_2k.hdr', (tex) => {
   tex.mapping = THREE.EquirectangularReflectionMapping;
   scene.environment = tex;
-  scene.background = tex;
-  scene.backgroundBlurriness = 0.35;
-  scene.backgroundIntensity = 0.55;
 });
 
 const shadowAll = (obj) => obj.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
@@ -90,11 +87,7 @@ gltf.load('assets/metal_plate/metal_plate_1k.gltf', (g) => {
 });
 
 // ---------- Sàn ----------
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(8, 8),
-  new THREE.MeshStandardMaterial({ color: 0x3c3d3f, roughness: 0.85, metalness: 0 }));
-floor.rotation.x = -Math.PI / 2;
-floor.receiveShadow = true;
-scene.add(floor);
+buildYard(scene);
 
 // ---------- Băng chuyền ----------
 const conveyor = new THREE.Group();
@@ -569,7 +562,6 @@ function updateTiming(dt) {
       refreshScore();
       announce('Bỏ lỡ lon · −1 tim');
       if (!round.lives) {
-        running = false;
         document.body.dataset.state = 'over';
         document.getElementById('summary').textContent = ui.score.textContent + ' điểm';
         result.showModal();
@@ -590,7 +582,6 @@ function updateTiming(dt) {
 }
 
 function startGame() {
-  running = true;
   document.body.dataset.state = 'playing';
   document.getElementById('action').textContent = 'DẬP';
   ui.feedback.textContent = 'Dập khi vạch vào vùng xanh';
@@ -627,8 +618,9 @@ document.getElementById('retry').onclick = () => {
 };
 
 function pressRam() {
-  if (result.open || document.getElementById('loading')) return;
-  if (!running) return startGame();
+  if (options.open || document.getElementById('loading')) return;
+  if (document.body.dataset.state === 'ready') return startGame();
+  if (document.body.dataset.state !== 'playing') return;
   if (stroke >= 0) return;
   scored = false;
   contacts.clear();
@@ -701,11 +693,13 @@ function updateRam(dt) {
     const c = y === RAM_BOTTOM ? 1 : crushForHeight(y - HEAD_HALF - BELT_Y, can.userData.type.height);
     if (!inRange(can) || c <= 0) continue;
     if (!contacts.has(can)) {
-      const { src, outline } = mold(can.userData.type);
-      const contact = contactPatch(src, outline, can.position.x, can.position.z, can.rotation.y);
-      can.userData.depth ??= new Float32Array(src.length / 3);
-      contact.depth = can.userData.depth;
-      if (contact.coverage > 0 && !contact.weights.some((w,i) => w > contact.depth[i])) contact.coverage = 0;
+      const { outline } = mold(can.userData.type);
+      const contact = contactPatch(outline, can.position.x, can.position.z, can.rotation.y);
+      if (can.userData.crush > 0) {
+        const previous = can.geometry.attributes.position.array;
+        if (!previous.some((v,i) => i % 3 === 1 && v > MIN_HEIGHT + .0001)) continue;
+        contact.previous = previous.slice();
+      }
       contacts.set(can, contact);
     }
     const contact = contacts.get(can);
@@ -744,7 +738,14 @@ function updateRam(dt) {
 
 // Input: phím Space, nút DẬP, hoặc chạm/nhấp nhanh vào cảnh (kéo thì xoay camera)
 addEventListener('keydown', (e) => {
-  if (result.open) return;
+  if (result.open || options.open || e.repeat) return;
+  if (e.code === 'KeyP' || (e.code === 'Escape' && !paused.open)) {
+    e.preventDefault();
+    if (paused.open) resumeGame();
+    else pauseGame();
+    return;
+  }
+  if (paused.open) return;
   if (e.code !== 'Space' || e.repeat || e.target.closest?.('.lil-gui')) return; // Space trên bảng chỉnh thì để bảng xử lý
   e.preventDefault();
   pressRam();
@@ -757,17 +758,37 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   down = null;
 });
 
-// ---------- Bảng cài đặt (góc trái, bấm tiêu đề để mở) ----------
-const gui = new GUI({ title: 'Cài đặt' });
-gui.domElement.id = 'settings';
-gui.hide();
-const gear = document.getElementById('gear');
-function settings(open) {
-  gui.show(open);
-  gear.setAttribute('aria-expanded', String(open));
+// Các hộp thoại chặn thao tác dập và xoay cảnh bên dưới.
+const paused = document.getElementById('paused');
+function pauseGame() {
+  if (document.body.dataset.state !== 'playing') return;
+  down = null;
+  document.body.dataset.state = 'paused';
+  paused.showModal();
 }
-gear.onclick = () => settings(gear.getAttribute('aria-expanded') !== 'true');
-addEventListener('keydown', e => { if (e.key === 'Escape') settings(false); });
+function resumeGame() {
+  if (!paused.open) return;
+  paused.close();
+  clock.getDelta();
+  document.body.dataset.state = 'playing';
+}
+document.getElementById('pause').onclick = pauseGame;
+document.getElementById('resume').onclick = resumeGame;
+paused.oncancel = e => { e.preventDefault(); resumeGame(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+
+const options = document.getElementById('options');
+const gui = new GUI({ title: 'Cài đặt', container: document.getElementById('optionsPanel') });
+gui.domElement.id = 'settings';
+const gear = document.getElementById('gear');
+function openOptions() {
+  if (!['ready', 'over'].includes(document.body.dataset.state)) return;
+  gear.setAttribute('aria-expanded', 'true');
+  options.showModal();
+}
+gear.onclick = document.getElementById('endSettings').onclick = openOptions;
+document.getElementById('done').onclick = () => options.close();
+options.onclose = () => gear.setAttribute('aria-expanded', 'false');
 let view = 0;
 document.getElementById('view').onclick = () => {
   view = (view + 1) % 3;
@@ -826,7 +847,8 @@ function advanceGame(realDt) {
 
 renderer.setAnimationLoop(() => {
   const realDt = Math.min(clock.getDelta(), 0.05);
-  if (running) advanceGame(realDt);
+  if (paused.open) return;
+  if (document.body.dataset.state === 'playing') advanceGame(realDt);
   controls.update();
   const amp = trauma * trauma * 0.012;
   shake.set((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
