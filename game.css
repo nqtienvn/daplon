@@ -60,6 +60,9 @@ footer { bottom:max(24px,env(safe-area-inset-bottom)); width:min(820px,94vw); pa
 #press svg { stroke-width:3 }
 kbd { font:800 10px system-ui; letter-spacing:1px; padding:4px; border:1px solid #35260c59; border-radius:5px }
 #options { padding:16px }
+#credits { text-align:left; color:#c5d0dc; font-size:12px; line-height:1.55; margin:0 4px 14px }
+#credits summary { cursor:pointer }
+#credits a { color:var(--mint) }
 #settings { text-align:left; --width:100%; --background-color:#16222c; --title-background-color:#233341; --number-color:var(--mint); --widget-color:#344350; --widget-height:26px; border:1px solid var(--edge); border-radius:14px; overflow:auto; max-height:calc(100dvh - 150px); margin-bottom:14px }
 #loading { position:fixed; inset:0; z-index:5; display:grid; place-items:center; background:#101820; color:var(--gold); transition:opacity .4s }
 @media(max-width:940px) {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 // Bãi phế liệu thu nhỏ. Gom các chi tiết tĩnh theo hình học để giảm số lần vẽ.
-export function buildYard(scene) {
+export function buildYard(scene, gltf, manager) {
   let seed = 253;
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -13,7 +13,7 @@ export function buildYard(scene) {
   scene.fog = new THREE.FogExp2('#b9c7cc', .066);
   const box = new THREE.BoxGeometry();
   const drum = new THREE.CylinderGeometry(.5, .5, 1, 24);
-  const tire = new THREE.TorusGeometry(.37, .13, 8, 24);
+  const fence = new THREE.BoxGeometry();
   const roof = new THREE.CylinderGeometry(.5, .5, 1, 4);
   const paint = new THREE.MeshStandardMaterial({ roughness:.78, metalness:.12 });
   const batches = new Map();
@@ -42,22 +42,47 @@ export function buildYard(scene) {
     map.colorSpace = THREE.SRGBColorSpace;
     return map;
   }
-  const gravel = texture(512,512,ctx => {
-    ctx.fillStyle = '#756f63';
-    ctx.fillRect(0,0,512,512);
-    for (let i=0;i<28000;i++) {
-      ctx.fillStyle = random()>.5 ? '#e9d6b329' : '#19191833';
-      ctx.fillRect(random()*512,random()*512,1+random()*3,1+random()*2);
+  const loader = new THREE.TextureLoader(manager);
+  function surface(name, u, v, color = 0xffffff) {
+    function tiled(suffix) {
+      const map = loader.load('assets/yard/' + name + suffix + '.jpg');
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(u,v);
+      map.anisotropy = 4;
+      return map;
     }
-  });
-  gravel.wrapS = gravel.wrapT = THREE.RepeatWrapping;
-  gravel.repeat.set(12,12);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30,30),
-    new THREE.MeshStandardMaterial({map:gravel,roughness:1}));
+    const map = tiled('');
+    map.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({
+      color, map, normalMap:tiled('_normal'), roughness:.86,
+    });
+  }
+  const iron = 0x45484a, rust = 0x803c21, trim = 0xc9b798;
+  const concrete = surface('worn_concrete_floor',10,10);
+  const brick = surface('red_brick_03',2.2,1,0xff9782);
+  const tin = surface('rusty_corrugated_iron',1.5,1.5);
+  const door = surface('rusted_shutter',1,1);
+  const weathered = surface('rusty_metal_02',1,1,0x887666);
+  function slab(parent,material,x,y,z,w,h,d,rz=0) {
+    const panel = new THREE.Mesh(box,material);
+    panel.position.set(x,y,z);
+    panel.scale.set(w,h,d);
+    panel.rotation.z=rz;
+    panel.receiveShadow=true;
+    parent.add(panel);
+    return panel;
+  }
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30,30),concrete);
   floor.rotation.x = -Math.PI/2;
   floor.receiveShadow = true;
   scene.add(floor);
-  const rubber = 0x17191d, iron = 0x45484a, rust = 0x803c21, trim = 0xc9b798;
+  // Bệ bê tông sau băng chuyền có viền thép ghép tấm.
+  slab(yard, surface('worn_concrete_floor',4,2),0,.205,-3.55,11,.41,4.6);
+  for (let i=-8;i<=8;i++) {
+    slab(yard,weathered,i*.65,.20,-1.24,.646,.39,.025);
+    for (const h of [.04,.35]) part(yard,drum,iron,i*.65-.28,h,-1.22,.023,.02,.023,Math.PI/2);
+  }
+  block(yard,iron,0,.40,-1.234,11,.032,.05);
   const glass = 0x294353, dark = 0x202830;
   const shadowMap = texture(64,64,c => {
     const g = c.createRadialGradient(32,32,0,32,32,32);
@@ -72,103 +97,54 @@ export function buildYard(scene) {
     parent.add(patch);
   }
   shade(yard,2.6,1.2);
-  // Xe cũ trên bệ sửa chữa, một bên mất bánh hoặc mở nắp ca-pô.
-  function car(x,z,yaw,color,broken=false,raised=false) {
-    const g = group(x,z,yaw);
-    if (raised) {
-      const rack = group(x,z,yaw);
-      shade(rack,2.2,1.95);
-      block(rack,iron,0,.49,0,.98,.1,1.7);
-      for (const side of [-1,1]) {
-        block(rack,rust,side*.48,.49,0,.06,.12,1.82);
-        block(rack,0xc89134,0,.49,side*.85,.97,.082,.025);
-        for (const end of [-1,1]) {
-          block(rack,iron,side*.42,.24,end*.61,.11,.48,.11);
-        }
+  // Các bản sao dùng chung lưới và bộ ảnh của xe gốc.
+  function scan(file, placements) {
+    gltf.load('assets/yard/' + file, ({scene:model}) => {
+      const bounds = new THREE.Box3().setFromObject(model, true);
+      const center = bounds.getCenter(new THREE.Vector3());
+      model.position.sub(new THREE.Vector3(center.x,bounds.min.y,center.z));
+      model.traverse(o => {
+        if (!o.isMesh) return;
+        if (o.material.map) o.material.map.anisotropy = 4;
+        if (o.material.isMeshBasicMaterial) o.material.toneMapped = false;
+      });
+      for (const [x,y,z,yaw,scale] of placements) {
+        const g = group(x,z,yaw);
+        g.position.y = y;
+        g.scale.setScalar(scale);
+        g.add(model.clone());
+        if (file === 'multicab.glb') shade(g,3.3,5.4);
       }
-      g.position.y = .54;
-      g.scale.setScalar(.79);
-    }
-    shade(g,2.5,1.19);
-    const chassis = new THREE.Group();
-    g.add(chassis);
-    if (broken) { chassis.rotation.x=.115; chassis.position.y=-.06; }
-    const b = (...args) => block(chassis,...args);
-    b(iron,0,.22,0,.71,.15,1.78);
-    b(color,0,.346,0,.77,.195,1.8);
-    b(color,0,.46,-.7,.755,.07,.39);
-    b(glass,0,.555,-.09,.698,.246,.78);
-    b(glass,0,.552,.332,.69,.29,.034,.53);
-    b(glass,0,.555,-.508,.68,.28,.035,-.44);
-    b(color,0,.696,-.09,.735,.053,.765,0,0,broken ? -.038 : 0);
-    b(iron,0,.45,.64,.69,.035,.45);
-    if (broken) {
-      b(color,0,.468,.65,.745,.052,.49,.06,0,-.046);
-    } else {
-      b(dark,0,.465,.63,.6,.065,.37);
-      b(iron,0,.516,.62,.26,.09,.25);
-      b(color,0,.662,.528,.74,.035,.475,-1.08);
-      b(iron,0,.649,.548,.6,.022,.35,-1.08);
-    }
-    b(dark,0,.357,.907,.45,.122,.02);
-    for (let i=0;i<5;i++) b(iron,0,.31+i*.023,.922,.42,.009,.016);
-    b(trim,0,.215,.935,.83,.053,.08,0,broken?.1:0,broken?.095:0);
-    b(trim,0,.228,-.92,.81,.058,.065);
-    b(0xd9c694,0,.234,.982,.19,.057,.01);
-    for (const side of [-1,1]) {
-      const sx = side*.355;
-      b(color,sx,.558,.332,.036,.295,.04,.53);
-      b(color,sx,.555,-.508,.04,.288,.065,-.44);
-      b(color,sx,.56,-.087,.027,.24,.044);
-      b(trim,sx,.444,-.08,.032,.017,.965);
-      b(iron,side*.388,.335,-.1,.008,.18,.009);
-      b(trim,side*.394,.398,-.01,.016,.014,.085);
-      b(trim,side*.394,.398,-.376,.016,.014,.085);
-      b(color,side*.418,.48,.29,.102,.043,.067);
-      b(0xaa2620,side*.285,.37,-.905,.159,.077,.018);
-      part(chassis,drum,iron,side*.298,.369,.906,.15,.04,.15,Math.PI/2);
-      part(chassis,drum,broken && side===1 ? rubber : 0xede1b9,side*.298,.369,.93,.117,.018,.117,Math.PI/2);
-      for (const end of [-1,1]) {
-        const missing = broken && end===1 && side===-1;
-        const wy = missing ? .115 : .17;
-        part(chassis,drum,rubber,side*.387,.21,end*.59,missing ? .27 : .36,.017,missing ? .27 : .36,0,0,Math.PI/2);
-        if (missing) block(g,rust,side*.4,.033,end*.59,.17,.066,.22);
-        if (!missing) part(g,tire,rubber,side*.396,wy,end*.59,.35,.35,.44,0,Math.PI/2);
-        part(g,drum,missing ? rust : iron,side*.4,wy,end*.59,.184,.107,.184,0,0,Math.PI/2);
-        part(g,drum,trim,side*.46,wy,end*.59,.087,.015,.087,0,0,Math.PI/2);
-      }
-      for (let j=0;j<20;j++) {
-        b(j%3 ? rust : 0xab6538,side*.386,.265+random()*.149,random()*1.66-.83,
-          .006,.01+random()*.036,.012+random()*.084,random()*.6);
-      }
-    }
-    // Kính nứt và vài mảng sơn bong ở mặt trước.
-    for (const a of [-.65,.45,1.2]) b(0x96a5a3,.119,.569,.348,.004,.137,.005,.53,0,a);
-    for (let j=0;j<12;j++) b(rust,random()*.68-.34,.27+random()*.158,.901,.05,.018,.006);
+    });
   }
-  car(-1.95,-2.45,1.42,0x32787a,true,true);
-  car(.18,-2.53,-.68,0xc16a29,false,true);
-  car(-2.83,.55,2.37,0x9d3824);
-  car(2.92,.48,-1.09,0x577557,true);
-  car(.14,3.22,-2.21,0x9e4731,true);
-
+  scan('wreck.glb', [
+    [.27,.32,-2.89,-2.71,.39],
+    [-3.4,-.07,.45,-1.24,.42],
+  ]);
+  scan('multicab.glb', [
+    [-2.27,.41,-2.73,-1.97,.435],
+    [3.17,0,.45,1.04,.45],
+    [-.3,0,3.34,.66,.43],
+  ]);
   function garage(x,z,yaw) {
     const g = group(x,z,yaw);
     const b = (...args) => block(g,...args);
-    b(0x922d24,0,.79,-.94,3.9,1.58,1.88);
-    for (let j=0;j<50;j++) b(0xb84330,-1.92+j*.078,.79,.01,.018,1.57,.02);
+    g.position.y = z < -3 ? .41 : 0;
+    slab(g,brick,0,.79,-.94,3.9,1.58,1.88);
+
     part(g,roof,0xa42d22,0,1.58,-.95,3.94,1.9,.88,Math.PI/2);
     for (const s of [-1,1]) {
-      b(iron,1.04*s,1.83,-.92,2.17,.074,2.24,0,0,-s*.23);
+      slab(g,tin,1.04*s,1.83,-.92,2.17,.074,2.24,-s*.23);
       b(trim,1.04*s,1.83,.215,2.18,.069,.05,0,0,-s*.23);
       b(trim,1.93*s,.8,.02,.078,1.6,.08);
       b(iron,1.37*s,.914,.049,.77,.6,.041);
       for (let i=0;i<3;i++) for (let k=0;k<2;k++) {
-        b(k ? 0x52727c : glass,1.37*s+(i-1)*.241,.776+k*.28,.073,.215,.25,.026);
+        const pane = slab(g,windowGlass,1.37*s+(i-1)*.241,.776+k*.28,.073,.215,.25,.026);
+        pane.rotation.x = -.04 * k;
       }
     }
     b(dark,0,.637,.042,1.69,1.275,.076);
-    for (let i=0;i<9;i++) b(iron,0,1.22-i*.076,.093,1.62,.067,.034);
+    slab(g,door,0,.68,.09,1.63,1.21,.03);
     for (const s of [-1,1]) b(trim,.875*s,.66,.087,.068,1.32,.08);
     const label = texture(768,144,c => {
       c.fillStyle='#19313a'; c.fillRect(0,0,768,144);
@@ -180,18 +156,30 @@ export function buildYard(scene) {
     sign.position.set(0,1.46,.116);
     g.add(sign);
   }
-  garage(-2.58,-4.25,.12);
+  const windowGlass = new THREE.MeshStandardMaterial({color:glass,metalness:.86,roughness:.21});
+  garage(-3.28,-4.85,.12);
   garage(4.45,-.7,-Math.PI/2);
-  for (const [x,z,n] of [[-.61,-1.23,3],[-.31,-1.39,2],[1.22,-1.16,4],[-2,.1,3],[1.58,1.48,5]]) {
-    const g = group(x,z,0);
-    shade(g,.58,.58);
-    for (let i=0;i<n;i++) part(g,tire,rubber,.03*random(),.06+i*.11,0,.395,.395,.46,Math.PI/2,0,.08*i);
-  }
+  gltf.load('assets/yard/tyre.gltf', ({scene:model}) => {
+    const center = new THREE.Box3().setFromObject(model).getCenter(new THREE.Vector3());
+    model.position.sub(center);
+    for (const [x,z,n] of [[-.61,-1.04,3],[-.29,-1.04,2],[1.35,-1.02,4],[-2,.1,3],[1.58,1.48,5]]) {
+      const g = group(x,z,0);
+      shade(g,.6,.6);
+      for (let i=0;i<n;i++) {
+        const wheel = new THREE.Group();
+        wheel.add(model.clone());
+        wheel.scale.setScalar(.62);
+        wheel.position.set(.02*random(),.052+i*.102,0);
+        wheel.rotation.set(Math.PI/2,0,i*1.4);
+        g.add(wheel);
+      }
+    }
+  });
   // Hàng rào tôn, cột đèn và các thùng dầu cũ bao quanh sân.
   for (let k=0;k<4;k++) {
     const wall = group(0,0,k*Math.PI/2);
     for (let i=-9;i<=9;i++) {
-      block(wall,i%2 ? 0x526365 : 0x445457,i*.64,.56,-5.65,.635,1.12,.05);
+      part(wall,fence,i%2 ? 0xafc8ca : 0x9caeb3,i*.64,.56,-5.65,.635,1.12,.05);
       block(wall,iron,i*.64+.32,.62,-5.6,.052,1.24,.06);
       if(i%5===0) {
         block(wall,iron,i*.64,1.31,-5.48,.06,2.62,.06);
@@ -207,7 +195,8 @@ export function buildYard(scene) {
   }
   yard.updateMatrixWorld(true);
   for (const [geometry, parts] of batches) {
-    const mesh = new THREE.InstancedMesh(geometry,paint,parts.length);
+    const material = geometry === fence ? tin : geometry === drum ? weathered : paint;
+    const mesh = new THREE.InstancedMesh(geometry,material,parts.length);
     parts.forEach(({obj,color},i) => {
       mesh.setMatrixAt(i,obj.matrixWorld);
       mesh.setColorAt(i,new THREE.Color(color));

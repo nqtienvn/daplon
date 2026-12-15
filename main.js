@@ -58,9 +58,12 @@ const manager = new THREE.LoadingManager(() => {
 });
 const gltf = new GLTFLoader(manager);
 
-new RGBELoader(manager).load('assets/hdri/workshop_2k.hdr', (tex) => {
+new RGBELoader(manager).load('assets/yard/courtyard.hdr', (tex) => {
   tex.mapping = THREE.EquirectangularReflectionMapping;
   scene.environment = tex;
+  scene.background = tex;
+  scene.backgroundIntensity = .75;
+  scene.backgroundBlurriness = .035;
 });
 
 const shadowAll = (obj) => obj.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
@@ -87,7 +90,7 @@ gltf.load('assets/metal_plate/metal_plate_1k.gltf', (g) => {
 });
 
 // ---------- Sàn ----------
-buildYard(scene);
+buildYard(scene, gltf, manager);
 
 // ---------- Băng chuyền ----------
 const conveyor = new THREE.Group();
