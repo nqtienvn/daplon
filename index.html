@@ -14,18 +14,23 @@
 } }
 </script>
 </head>
-<body>
+<body data-state="ready">
 <header>
   <div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M4 4h40v7H29v7h10v7H9v-7h10v-7H4zm0 33h40v7H4zM9 28h30l-5 3 5 3H9l5-3z"/></svg>
     <div><strong>BẸP!</strong><small>XƯỞNG DẬP LON</small></div>
   </div>
   <section id="hud">
-    <div class="points"><small>ĐIỂM</small><b id="score"></b></div>
+    <div class="total"><small>ĐÃ DẬP</small><b id="count" aria-live="polite"></b></div>
     <div class="power">
       <div class="line"><b id="combo"></b><span id="fever"></span></div>
       <div id="meter"><div id="fill"></div></div>
     </div>
-    <div class="total"><small>ĐÃ DẬP</small><b id="count" aria-live="polite"></b></div>
+    <div class="points"><small>ĐIỂM</small><b id="score"></b></div>
+    <div id="lives" role="img" aria-label="Còn 3 tim">
+      <svg viewBox="0 0 24 24"><path id="heart" d="M12 22 3 13C-4 5 6-2 12 5 18-2 28 5 21 13Z"/></svg>
+      <svg viewBox="0 0 24 24"><use href="#heart"/></svg>
+      <svg viewBox="0 0 24 24"><use href="#heart"/></svg>
+    </div>
   </section>
   <nav>
     <button id="view" aria-label="Đổi góc máy" title="Đổi góc máy"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg></button>
@@ -38,13 +43,20 @@
     <div><small>DIỆN TÍCH ÉP</small><b id="coverage">—</b></div>
   </div>
   <div id="aim">
-    <span id="feedback" role="status">Dập khi vạch vào vùng xanh</span>
+    <span id="feedback" role="status">Chạm màn hình để bắt đầu</span>
+    <span class="hint">Băng chuyền tăng tốc dần. Bỏ lỡ 3 lon là thua.</span>
     <div id="track"><i id="needle" hidden></i></div>
   </div>
-  <button id="press" type="button" aria-label="Dập lon (phím Space)">
-    <svg viewBox="0 0 24 24"><path d="m4 4 8 6 8-6M4 12l8 6 8-6M4 22h16"/></svg>DẬP <kbd>SPACE</kbd>
+  <button id="press" type="button">
+    <svg viewBox="0 0 24 24"><path d="m4 4 8 6 8-6M4 12l8 6 8-6M4 22h16"/></svg><span id="action">BẮT ĐẦU</span> <kbd>SPACE</kbd>
   </button>
 </footer>
+<dialog id="result" aria-labelledby="result-title">
+  <small>ĐÃ BỎ LỠ 3 LON</small>
+  <h1 id="result-title">Hết lượt!</h1>
+  <p id="summary"></p>
+  <button id="retry" autofocus>Chơi lại</button>
+</dialog>
 <div id="loading">Đang tải xưởng…</div>
 <script type="module" src="main.js"></script>
 </body>

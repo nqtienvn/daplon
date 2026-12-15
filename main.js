@@ -21,7 +21,8 @@ await RAPIER.init();
 const BELT_Y = 0.8;          // mặt băng chuyền
 const BELT_LEN = 1.6;
 const BELT_W = 0.16;
-const BELT_SPEED = 0.2;      // m/s, lon và dây đai chạy cùng tốc độ
+let round = new Round();
+let running = false;
 
 // ---------- Renderer, camera ----------
 // ponytail: WebGLRenderer (GPU) thay vì WebGPURenderer: chạy mọi trình duyệt, đủ cho PBR + hậu kỳ; đổi khi cần compute shader.
@@ -293,7 +294,7 @@ function spawnCan(x) {
   cans.push(can);
 }
 function updateCans(dt) {
-  for (const can of cans) can.position.x += BELT_SPEED * dt;
+  for (const can of cans) can.position.x += round.speed * dt;
   // Gần cuối băng: giao lon cho vật lý để nó tự lật qua con lăn và rơi vào thùng, giữ nguyên hình bẹp
   while (cans.length && cans[0].position.x > BELT_LEN / 2 - 0.04) toPhysics(cans.shift());
   const last = cans[cans.length - 1];
@@ -303,7 +304,11 @@ function updateCans(dt) {
   }
 }
 // Sinh từ trước ra sau: cans[0] luôn là lon gần cuối băng nhất (updateCans dựa vào thứ tự này)
-for (let x = 0; x >= -0.75; x -= 0.25) spawnCan(x);
+function seedBelt() {
+  nextSpawn = .25;
+  for (const x of [-.2, -.45, -.7]) spawnCan(x);
+}
+seedBelt();
 
 // ---------- Vật lý (Rapier) + thùng hứng lon ở cuối băng ----------
 const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -347,7 +352,7 @@ function toPhysics(can) {
   const { x, y, z } = can.position;
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
     .setTranslation(x, y, z).setRotation(can.quaternion)
-    .setLinvel(BELT_SPEED, 0, 0).setCcdEnabled(true));
+    .setLinvel(round.speed, 0, 0).setCcdEnabled(true));
   // Collider là bao lồi của chính lưới lon (đã bẹp hay chưa) nên lon rơi đúng hình đang có
   const desc = RAPIER.ColliderDesc.convexHull(can.geometry.attributes.position.array)
     ?? RAPIER.ColliderDesc.cylinder(0.058, 0.033).setTranslation(0, 0.058, 0);
@@ -525,7 +530,8 @@ let freeze = 0;       // hit-stop
 let trauma = 0;       // độ rung máy quay, 0..1
 
 const strokeHits = new Set(); // lon bị ép thêm trong cú dập này
-const round = new Round();
+const lives = document.getElementById('lives');
+const result = document.getElementById('result');
 const ui = Object.fromEntries(['score','combo','fever','fill','needle','feedback'].map(id => [id, document.getElementById(id)]));
 head.material = steel.clone();
 let scored = false;
@@ -535,32 +541,43 @@ function announce(message) {
   feedbackTime = .8;
 }
 function refreshScore() {
+  lives.setAttribute('aria-label', 'Còn ' + round.lives + ' tim');
+  Array.from(lives.children).forEach((heart,i) => heart.classList.toggle('lost', i >= round.lives));
   ui.score.textContent = round.score.toLocaleString('vi-VN');
   ui.combo.textContent = 'Combo ' + round.combo + '  ·  ×' + round.multiplier;
   document.body.classList.toggle('hot', round.fever > 0);
   head.material.emissive.setHex(round.fever > 0 ? 0xff5800 : round.combo >= 10 ? 0x996000 : 0);
 }
 refreshScore();
+updateTiming(0);
 function miss() {
   round.miss();
   refreshScore();
   announce('MISS');
 }
 function updateTiming(dt) {
-  if (round.fever > 0) {
-    round.tick(dt);
-    if (!round.fever) refreshScore();
-  }
+  const wasHot = round.fever > 0;
+  round.tick(dt);
+  if (wasHot && !round.fever) refreshScore();
   if (feedbackTime > 0 && (feedbackTime -= dt) <= 0) ui.feedback.textContent = 'Dập khi vạch vào vùng xanh';
   let nearest = Infinity;
   for (const can of cans) {
     if (can.userData.crush >= .6 || can.userData.skipped) continue;
     if (can.position.x > HALF_PRESS + can.userData.radius) {
       can.userData.skipped = true;
-      if (round.combo) miss();
+      round.skipCan();
+      refreshScore();
+      announce('Bỏ lỡ lon · −1 tim');
+      if (!round.lives) {
+        running = false;
+        document.body.dataset.state = 'over';
+        document.getElementById('summary').textContent = ui.score.textContent + ' điểm';
+        result.showModal();
+        break;
+      }
       continue;
     }
-    const predicted = can.position.x + BELT_SPEED * LOCK;
+    const predicted = can.position.x + round.speed * LOCK;
     if (Math.abs(predicted) < Math.abs(nearest)) nearest = predicted;
   }
   const charge = round.combo % FEVER_GOAL;
@@ -572,7 +589,46 @@ function updateTiming(dt) {
   if (!ui.needle.hidden) ui.needle.style.left = (50 + nearest * 500) + '%';
 }
 
+function startGame() {
+  running = true;
+  document.body.dataset.state = 'playing';
+  document.getElementById('action').textContent = 'DẬP';
+  ui.feedback.textContent = 'Dập khi vạch vào vùng xanh';
+  feedbackTime = 0;
+  sfx.unlock();
+  refreshScore();
+  updateTiming(0);
+}
+
+result.addEventListener('cancel', e => e.preventDefault());
+document.getElementById('retry').onclick = () => {
+  result.close();
+  for (const { can, body } of falling) {
+    world.removeRigidBody(body);
+    cans.push(can);
+  }
+  for (const can of cans) {
+    scene.remove(can);
+    can.geometry.dispose();
+  }
+  falling.length = cans.length = bag.length = 0;
+  for (const effect of [...Object.values(fillings), flakes]) {
+    effect.list.length = effect.mesh.count = 0;
+  }
+  contacts.clear();
+  strokeHits.clear();
+  stroke = -1;
+  freeze = trauma = physAcc = 0;
+  ram.position.y = RAM_TOP;
+  round = new Round();
+  seedBelt();
+  drawContact();
+  startGame();
+};
+
 function pressRam() {
+  if (result.open || document.getElementById('loading')) return;
+  if (!running) return startGame();
   if (stroke >= 0) return;
   scored = false;
   contacts.clear();
@@ -688,6 +744,7 @@ function updateRam(dt) {
 
 // Input: phím Space, nút DẬP, hoặc chạm/nhấp nhanh vào cảnh (kéo thì xoay camera)
 addEventListener('keydown', (e) => {
+  if (result.open) return;
   if (e.code !== 'Space' || e.repeat || e.target.closest?.('.lil-gui')) return; // Space trên bảng chỉnh thì để bảng xử lý
   e.preventDefault();
   pressRam();
@@ -751,22 +808,25 @@ snd.close();
 // ---------- Vòng lặp ----------
 const clock = new THREE.Clock();
 const shake = new THREE.Vector3();
-renderer.setAnimationLoop(() => {
-  const realDt = Math.min(clock.getDelta(), 0.05);
+function advanceGame(realDt) {
   let dt = realDt;
   if (freeze > 0) { freeze -= dt; dt = 0; } // hit-stop: dừng hình khoảnh khắc chạm
   // Kẹp băng khi ép để mặt dập không quét qua phần lon còn nguyên.
   const held = stroke < 0 ? 0 : Math.max(0, Math.min(stroke + dt, RELEASE) - Math.max(stroke, LOCK));
   const beltDt = Math.max(0, dt - held);
-  beltTex.offset.x -= beltDt * BELT_SPEED / BELT_LEN * beltTex.repeat.x;
-  for (const r of rollers) r.rotation.y -= beltDt * BELT_SPEED / 0.022;
+  beltTex.offset.x -= beltDt * round.speed / BELT_LEN * beltTex.repeat.x;
+  for (const r of rollers) r.rotation.y -= beltDt * round.speed / 0.022;
   updateCans(beltDt);
   updateRam(dt);
   updateTiming(dt);
   updatePhysics(dt);
   for (const effect of Object.values(fillings)) effect.update(dt, floorY);
   flakes.update(dt, floorY);
+}
 
+renderer.setAnimationLoop(() => {
+  const realDt = Math.min(clock.getDelta(), 0.05);
+  if (running) advanceGame(realDt);
   controls.update();
   const amp = trauma * trauma * 0.012;
   shake.set((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);

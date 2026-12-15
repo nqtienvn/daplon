@@ -10,6 +10,8 @@ export function grade(offset) {
 }
 
 export class Round {
+  lives = 3;
+  speed = .2;
   score = 0;
   combo = 0;
   fever = 0;
@@ -32,7 +34,15 @@ export class Round {
     this.fever = 0;
   }
 
+  skipCan() {
+    if (this.lives === 0) return;
+    this.lives--;
+    this.miss();
+  }
+
   tick(dt) {
+    if (!this.lives) return;
+    this.speed = Math.min(.55, this.speed + dt * .006);
     this.fever = Math.max(0, this.fever - dt);
   }
 }

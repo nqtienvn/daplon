@@ -18,8 +18,21 @@ button:focus-visible { outline:3px solid var(--mint); outline-offset:4px }
 nav button { width:46px; height:46px }
 button svg { width:22px; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; fill:none }
 #hud,footer { background:var(--panel); border:1px solid var(--edge); box-shadow:0 12px 32px #02071347,inset 0 1px #ffffff0d; border-radius:22px; left:50%; transform:translateX(-50%) }
-#hud { position:absolute; display:flex; align-items:center; padding:13px 22px; gap:20px; white-space:nowrap }
-.points,.total { min-width:75px }
+#hud { position:static; transform:none; order:2; margin-left:auto; display:flex; align-items:center; padding:13px 22px; gap:18px; white-space:nowrap }
+nav { margin-left:20px }
+.points,.total { min-width:55px }
+#lives { display:flex; gap:4px }
+#lives svg { width:24px; fill:#ff5268; filter:drop-shadow(0 2px 4px #ff344940) }
+#lives .lost { fill:#404d59; filter:none }
+.hint { display:none; color:#c5d0dc; font-size:12px; margin-top:4px }
+[data-state="ready"] .hint { display:block }
+[data-state="ready"] #track, [data-state="ready"] .contact { display:none }
+[data-state="ready"] #feedback { color:var(--gold); font-size:17px }
+#result { padding:30px; width:min(340px,90vw); text-align:center; background:var(--panel); color:white; border:1px solid var(--edge); border-radius:24px; box-shadow:0 16px 60px #0006 }
+#result::backdrop { background:#05101bbb; backdrop-filter:blur(4px) }
+#result h1 { margin:8px 0; font-size:32px }
+#summary { font-size:22px; color:var(--gold); margin:12px 0 24px }
+#retry { width:100%; padding:14px; font-size:18px; background:var(--gold); color:#121c24 }
 .total { text-align:right }
 #score,#count,#coverage { display:block; font-size:22px; letter-spacing:-.6px; margin-top:2px; font-weight:900 }
 #score { color:var(--gold) }
@@ -57,7 +70,11 @@ kbd { font:800 10px system-ui; letter-spacing:1px; padding:4px; border:1px solid
   .brand div { display:block }
   .brand strong { font-size:23px }
   .brand svg,nav button { width:38px; height:38px; border-radius:10px }
-  #hud { top:52px; width:100%; justify-content:space-between; gap:6px; padding:10px; border-radius:16px }
+  #hud { position:absolute; left:auto; right:0; top:52px; width:100%; justify-content:space-between; gap:6px; padding:10px; border-radius:16px }
+  #lives { gap:2px }
+  #lives svg { width:18px }
+  .total { display:none }
+  [data-state="ready"] #press { grid-column:1/-1 }
   .points,.total { min-width:0 }
   #score,#count,#coverage { font-size:17px }
   small { font-size:9px; letter-spacing:1px }
@@ -73,9 +90,11 @@ kbd { font:800 10px system-ui; letter-spacing:1px; padding:4px; border:1px solid
 @media(max-height:500px) {
   header { top:8px; inset-inline:10px }
   .brand,.contact,kbd { display:none }
-  nav { margin-left:auto; gap:5px }
+  nav { margin-left:0; gap:5px }
   nav button { width:34px; height:34px }
-  #hud { position:static; transform:none; border-radius:12px; padding:6px 10px; width:min(430px,calc(100% - 80px)); gap:6px; justify-content:space-between }
+  #hud { position:static; border-radius:12px; padding:6px 10px; width:min(460px,calc(100% - 80px)); gap:6px; justify-content:space-between }
+  [data-state="ready"] #feedback { font-size:13px }
+  .hint { font-size:10px }
   #score,#count { font-size:14px }
   .power { flex:1; max-width:220px }
   footer { display:flex; padding:6px 12px; bottom:8px; width:min(500px,95vw); border-radius:15px }
@@ -92,4 +111,8 @@ kbd { font:800 10px system-ui; letter-spacing:1px; padding:4px; border:1px solid
   #patch { display:none }
   footer { gap:8px }
   #press { padding-inline:8px }
+}
+@media(max-height:500px) and (max-width:410px) {
+  .power { display:none }
+  #hud { width:auto; gap:12px }
 }

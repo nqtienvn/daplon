@@ -2,6 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { grade, Round } from './scoring.js';
 
+test('Chỉ mất tim khi bỏ qua lon, đủ ba lần thì dừng', () => {
+  const round = new Round();
+  round.miss();
+  assert.equal(round.lives, 3);
+  for (const left of [2, 1, 0]) {
+    round.hit(0);
+    round.skipCan();
+    assert.equal(round.lives, left);
+    assert.equal(round.combo, 0);
+  }
+  round.skipCan();
+  assert.equal(round.lives, 0);
+  assert.equal(round.score, 300);
+  round.tick(2);
+  assert.equal(round.speed, .2);
+});
+
+test('Băng chuyền tăng tốc theo thời gian và có giới hạn', () => {
+  const round = new Round();
+  assert.equal(round.speed, .2);
+  round.tick(10);
+  assert.equal(round.speed, .26);
+  round.tick(60);
+  assert.equal(round.speed, .55);
+});
+
 test('Căn thời điểm sớm và muộn được chấm như nhau', () => {
   for (const [offset, label, points] of [
     [.018, 'PERFECT', 100], [.019, 'GREAT', 70], [.038, 'GREAT', 70],
