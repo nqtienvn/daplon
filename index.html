@@ -15,13 +15,24 @@
 </script>
 </head>
 <body data-state="ready">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="coinIcon" viewBox="0 0 32 32">
+    <circle cx="16" cy="17" r="14" fill="#bd6813"/><circle cx="16" cy="15" r="14" fill="#ffd653"/>
+    <circle cx="16" cy="15" r="10" fill="#ffb820" stroke="#ffe890" stroke-width="2"/>
+    <path d="M17 6 10 16h5l-1 8 8-11h-5z" fill="#fff1a7"/>
+  </symbol>
+  <symbol id="canIcon" viewBox="0 0 32 32">
+    <path fill="#90f4db" d="M8 2h16v3l2 4v16l-2 4H8l-2-4V9l2-4z"/>
+    <path fill="#248f82" d="M8 10h16v7L8 23z"/><path d="M10 5h12M10 26h12" stroke="#248f82" stroke-width="2"/>
+  </symbol>
+</svg>
 <header>
   <div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M4 4h40v7H29v7h10v7H9v-7h10v-7H4zm0 33h40v7H4zM9 28h30l-5 3 5 3H9l5-3z"/></svg>
     <div><strong>BẸP!</strong><small>XƯỞNG DẬP LON</small></div>
   </div>
   <section id="hud">
-    <div class="wallet"><small>XU</small><b id="coins">0</b></div>
-    <div class="total"><small>ĐÃ DẬP</small><b id="count" aria-live="polite"></b></div>
+    <div class="wallet"><svg aria-hidden="true"><use href="#coinIcon"/></svg><b id="coins">0</b> xu</div>
+    <div class="round-count" aria-label="Lon trong ván"><svg aria-hidden="true"><use href="#canIcon"/></svg><b id="roundCount">0</b></div>
     <div class="power">
       <div class="line"><b id="combo"></b><span id="fever"></span></div>
       <div id="meter"><div id="fill"></div></div>
@@ -46,8 +57,7 @@
     <div><small>DIỆN TÍCH ÉP</small><b id="coverage">—</b></div>
   </div>
   <div id="aim">
-    <span id="feedback" role="status">Chạm màn hình để bắt đầu</span>
-    <span class="hint">Băng chuyền tăng tốc dần. Bỏ lỡ 3 lon là thua.</span>
+    <span id="feedback" role="status"></span>
     <div id="track"><i id="needle" hidden></i></div>
   </div>
   <button id="press" type="button">
@@ -55,23 +65,27 @@
   </button>
 </footer>
 <dialog id="result" aria-labelledby="result-title">
-  <small>ĐÃ BỎ LỠ 3 LON</small>
-  <h1 id="result-title">Hết lượt!</h1>
-  <p id="summary"></p>
-  <button id="retry" autofocus>Chơi lại</button>
-  <button id="endShop">Cửa hàng máy dập</button>
-  <button id="endSettings">Cài đặt</button>
+  <div class="line"><h1 id="result-title">Kết quả</h1><span class="purse"><svg><use href="#coinIcon"/></svg><b id="resultWallet"></b></span></div>
+  <div class="scoreboard">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M19 13H6q0 20 17 20M45 13h13q0 20-17 20M32 39v14M20 55h24" fill="none" stroke="#ffb025" stroke-width="5" stroke-linecap="round"/><path fill="#ffda64" d="M15 7h34q0 34-17 36Q15 41 15 7"/><path fill="#bb6810" d="m32 14 3 6 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z"/></svg>
+    <b id="summary"></b><small>ĐIỂM</small>
+  </div>
+  <div class="payout">
+    <div><svg><use href="#canIcon"/></svg><b id="resultCans"></b><span>lon</span></div>
+    <svg viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7" stroke="currentColor" fill="none" stroke-width="2"/></svg>
+    <div><svg><use href="#coinIcon"/></svg><b id="reward"></b><span>xu</span></div>
+  </div>
+  <button id="retry" autofocus><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>Chơi lại</button>
+  <div class="line"><button id="endShop">Máy dập</button><button id="endSettings">Cài đặt</button></div>
 </dialog>
 <dialog id="shop" aria-labelledby="shopTitle">
-  <div class="line"><small>XƯỞNG BẸP!</small><b id="balance"></b></div>
-  <h1 id="shopTitle">Cửa hàng máy dập</h1>
-  <p>Mỗi lon dập được 1 xu. Mua một lần, đổi máy miễn phí.</p>
+  <div class="line"><h1 id="shopTitle">Máy dập</h1><span class="purse"><svg><use href="#coinIcon"/></svg><b id="balance"></b></span>
+    <button id="closeShop" aria-label="Đóng cửa hàng"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+  </div>
   <div id="catalog"></div>
   <p id="shopNotice" role="status"></p>
-  <button id="closeShop">Xong</button>
 </dialog>
 <dialog id="paused" aria-labelledby="pause-title">
-  <small>BẸP! · XƯỞNG DẬP LON</small>
   <h1 id="pause-title">Tạm dừng</h1>
   <button id="resume" autofocus>Tiếp tục</button>
 </dialog>

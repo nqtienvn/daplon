@@ -1,7 +1,7 @@
 // Giai đoạn 1: dựng cảnh xưởng dập lon. Đơn vị: mét.
 import * as THREE from 'three';
 import { buildYard } from './yard.js';
-import { machines, inventory, earn, equip } from './garage.js';
+import { machines, inventory, settleRound, equip } from './garage.js';
 import { customizePress } from './presses.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -530,11 +530,10 @@ function autoQuality(realDt) {
 // ---------- HUD + bộ đếm ----------
 const number = n => n.toLocaleString('vi-VN');
 function showWallet(wallet) {
-  document.getElementById('count').textContent = number(wallet.total) + ' lon';
   document.getElementById('coins').textContent = number(wallet.coins);
   document.getElementById('balance').textContent = number(wallet.coins) + ' xu';
+  document.getElementById('resultWallet').textContent = number(wallet.coins) + ' xu';
 }
-let roundCoins = 0;
 
 const patchCanvas = document.getElementById('patch');
 function drawContact(contact) {
@@ -602,17 +601,26 @@ useMachine(inventory(localStorage));
 // Vẽ ảnh các máy bằng cùng renderer, không tạo thêm ngữ cảnh WebGL.
 function previewMachines() {
   const stage = new THREE.Scene();
-  stage.background = new THREE.Color(0x21313f);
+  stage.background = new THREE.Color(0x15232e);
   stage.environment = scene.environment;
   const light = new THREE.DirectionalLight(0xfff1cc, 3.4);
   light.position.set(1,2,2);
   stage.add(light, new THREE.HemisphereLight(0xe9f6ff,0x8e99a5,2));
+  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(.28,.29,.034,48),
+    new THREE.MeshStandardMaterial({color:0x384b5d, metalness:.45, roughness:.48}));
+  pedestal.position.set(0,BELT_Y-.114,-.04);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(.27,.006,6,48),new THREE.MeshBasicMaterial());
+  ring.rotation.x = Math.PI/2;
+  ring.position.copy(pedestal.position);
+  ring.position.y += .018;
+  stage.add(pedestal,ring);
   const cam = new THREE.OrthographicCamera(-.46,.46,.46,-.46,.01,10);
   cam.position.set(.74,1.42,1.25);
   cam.lookAt(0,1.08,-.04);
   const images = [];
   for (const machine of machines) {
     stylePress(machine);
+    ring.material.color.setHex(machine.color);
     const copy = press.clone();
     stage.add(copy);
     renderer.render(stage, cam);
@@ -621,6 +629,10 @@ function previewMachines() {
     image.getContext('2d').drawImage(renderer.domElement,0,0,300,300);
     images.push(image);
     stage.remove(copy);
+  }
+  for (const part of [pedestal,ring]) {
+    part.geometry.dispose();
+    part.material.dispose();
   }
   stylePress(activeMachine);
   return images;
@@ -639,10 +651,6 @@ function showShop() {
     card.className = current ? 'machine active' : 'machine';
     const name = document.createElement('strong');
     name.textContent = machine.name;
-    const description = document.createElement('span');
-    description.textContent = machine.detail;
-    const speed = document.createElement('b');
-    speed.textContent = 'Hồi đầu dập ' + Math.round(machine.up*1000) + ' ms';
     const buy = document.createElement('button');
     buy.dataset.machine = machine.id;
     buy.disabled = current || (!owned && wallet.coins < machine.price);
@@ -654,12 +662,11 @@ function showShop() {
         return;
       }
       showShop();
-      notice.textContent = 'Đã trang bị ' + machine.name + '.';
     };
-    card.append(previews[i], name, description, speed, buy);
+    card.append(previews[i], name, buy);
     catalog.append(card);
   });
-  notice.textContent = 'Xu và máy được lưu trên trình duyệt này.';
+  notice.textContent = '';
   if (!shop.open) shop.showModal();
 }
 document.getElementById('openShop').onclick = document.getElementById('endShop').onclick = showShop;
@@ -679,6 +686,7 @@ function refreshScore() {
   lives.setAttribute('aria-label', 'Còn ' + round.lives + ' tim');
   Array.from(lives.children).forEach((heart,i) => heart.classList.toggle('lost', i >= round.lives));
   ui.score.textContent = round.score.toLocaleString('vi-VN');
+  document.getElementById('roundCount').textContent = number(round.cans);
   ui.combo.textContent = 'Combo ' + round.combo + '  ·  ×' + round.multiplier;
   document.body.classList.toggle('hot', round.fever > 0);
   head.material.emissive.setHex(round.fever > 0 ? 0xff5800 : round.combo >= 10 ? 0x996000 : 0);
@@ -694,7 +702,7 @@ function updateTiming(dt) {
   const wasHot = round.fever > 0;
   round.tick(dt);
   if (wasHot && !round.fever) refreshScore();
-  if (feedbackTime > 0 && (feedbackTime -= dt) <= 0) ui.feedback.textContent = 'Dập khi vạch vào vùng xanh';
+  if (feedbackTime > 0 && (feedbackTime -= dt) <= 0) ui.feedback.textContent = '';
   let nearest = Infinity;
   for (const can of cans) {
     if (can.userData.crush >= .6 || can.userData.skipped) continue;
@@ -705,7 +713,10 @@ function updateTiming(dt) {
       announce('Bỏ lỡ lon · −1 tim');
       if (!round.lives) {
         document.body.dataset.state = 'over';
-        document.getElementById('summary').textContent = ui.score.textContent + ' điểm · +' + number(roundCoins) + ' xu';
+        showWallet(settleRound(localStorage,round));
+        document.getElementById('summary').textContent = number(round.score);
+        document.getElementById('resultCans').textContent = number(round.cans);
+        document.getElementById('reward').textContent = '+' + number(round.cans);
         result.showModal();
         break;
       }
@@ -725,10 +736,9 @@ function updateTiming(dt) {
 
 function startGame() {
   useMachine(inventory(localStorage));
-  roundCoins = 0;
   document.body.dataset.state = 'playing';
   document.getElementById('action').textContent = 'DẬP';
-  ui.feedback.textContent = 'Dập khi vạch vào vùng xanh';
+  ui.feedback.textContent = '';
   feedbackTime = 0;
   sfx.unlock();
   refreshScore();
@@ -854,11 +864,9 @@ function updateRam(dt) {
     strokeHits.add(can);
     gained = Math.max(gained, c - before);
     if (before < 0.6 && c >= 0.6) {
-      showWallet(earn(localStorage));
-      roundCoins++;
       scored = true;
       const { label, points } = round.hit(can.position.x);
-      announce(label + '  +' + points + ' · +1 xu');
+      announce(label + '  +' + points);
       refreshScore();
     }
   }

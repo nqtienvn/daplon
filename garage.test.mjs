@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inventory, earn, equip } from './garage.js';
+import { inventory, settleRound, equip } from './garage.js';
+import { Round } from './scoring.js';
 
 function savedGame(total) {
   const values = new Map([['dapLon.count',String(total)]]);
@@ -10,15 +11,48 @@ function savedGame(total) {
   };
 }
 
-test('Số lon cũ thành xu và mỗi lần ghi nhận thêm đúng một xu', () => {
+test('Chỉ cộng xu khi mất tim cuối và không thưởng hai lần', () => {
   const storage = savedGame(499);
+  const round = new Round();
+  round.hit(0);
+  round.skipCan();
+  round.skipCan();
+  assert.equal(settleRound(storage,round).coins,499);
   assert.equal(inventory(storage).coins,499);
   assert.equal(equip(storage,'air'),false);
-  assert.equal(earn(storage).coins,500);
+  round.skipCan();
+  assert.equal(settleRound(storage,round).coins,500);
   assert.equal(equip(storage,'air'),true);
+  assert.equal(settleRound(storage,round).coins,0);
+  assert.equal(storage.getItem('dapLon.count'),'499');
+});
+
+test('Một lon một xu kể cả Fever, chơi lại đếm từ đầu', () => {
+  const storage = savedGame(0);
+  const round = new Round();
+  for (let i=0; i<20; i++) round.hit(0);
+  assert.equal(round.score,3700);
+  assert.equal(round.cans,20);
   assert.equal(inventory(storage).coins,0);
-  assert.equal(inventory(storage).total,500);
-  assert.equal(earn(storage).coins,1);
+  while (round.lives) round.skipCan();
+  assert.equal(settleRound(storage,round).coins,20);
+  const next = new Round();
+  assert.equal(next.cans,0);
+  while (next.lives) next.skipCan();
+  assert.equal(settleRound(storage,next).coins,20);
+});
+
+test('Chuyển ví cũ vẫn giữ máy và không trừ lại tiền đã mua', () => {
+  const storage = savedGame(1600);
+  storage.setItem('dapLon.garage', JSON.stringify({owned:['base','air','inox'],active:'air'}));
+  const round = new Round();
+  round.hit(.03);
+  while (round.lives) round.skipCan();
+  const wallet = settleRound(storage,round);
+  assert.equal(wallet.coins,101);
+  assert.equal(wallet.active.id,'air');
+  assert.ok(equip(storage,'inox'));
+  assert.equal(inventory(storage).coins,101);
 });
 
 test('Lưu máy đã mua, trừ xu đúng giá và đổi lại miễn phí', () => {

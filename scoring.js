@@ -13,6 +13,7 @@ export class Round {
   lives = 3;
   speed = .2;
   score = 0;
+  cans = 0;
   combo = 0;
   fever = 0;
 
@@ -21,6 +22,8 @@ export class Round {
   }
 
   hit(offset) {
+    if (!this.lives) return;
+    this.cans++;
     const [label, base] = grade(offset);
     this.combo++;
     if (this.combo % FEVER_GOAL === 0) this.fever = FEVER_SECONDS;
