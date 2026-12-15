@@ -5,49 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111111">
 <title>Máy dập lon</title>
-<style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; overscroll-behavior: none;
-               -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
-  canvas { display: block; touch-action: none; }
-  #hud, #aim { position: fixed; pointer-events: none; color: white; font: 700 13px/1.45 system-ui, sans-serif;
-    background: #10151bed; border: 1px solid #ffffff30; border-radius: 12px; box-shadow: 0 4px 16px #0004; }
-  #hud { top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
-    padding: 9px 13px; min-width: 128px; font-variant-numeric: tabular-nums; }
-  #score { font-size: 23px; color: #ffd556; }
-  #count { color: #c5ced5; font-size: 12px; }
-  #meter { margin: 6px 0 3px; height: 5px; overflow: hidden; border-radius: 5px; background: #ffffff29; }
-  #fill { height: 100%; background: #ffd556; transform-origin: left; transform: scaleX(0); }
-  #fever { font-size: 11px; letter-spacing: 1px; }
-  .hot #hud { border-color: #ff9c35; background: #511c0ded; }
-  .hot #press { background: #ffb445; box-shadow: 0 6px #b54712, 0 0 32px #ff6a00; }
-  #aim { bottom: calc(118px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
-    width: 210px; text-align: center; padding: 6px 12px 12px; }
-  #feedback { display: block; color: #ffdf76; }
-  #track { height: 8px; margin-top: 8px; position: relative; border-radius: 6px;
-    background: linear-gradient(90deg,#73545a 20%,#bc853d 20% 31%,#e8bc64 31% 41%,#38dfab 41% 59%,#e8bc64 59% 69%,#bc853d 69% 80%,#73545a 80%); }
-  #needle { position: absolute; top: -5px; height: 18px; width: 4px; margin-left: -2px; border-radius: 4px; background: white; box-shadow: 0 0 4px black; }
-  #settings.autoPlace { top: env(safe-area-inset-top); left: env(safe-area-inset-left); right: auto; --width: 230px; }
-  #press { position: fixed; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-           min-width: 132px; min-height: 64px;
-           border: 0; border-radius: 14px; background: #e0a815; color: #1a1a1a; font: 900 24px/1 system-ui, sans-serif;
-           letter-spacing: .06em; box-shadow: 0 6px 0 #8a6408, 0 10px 20px #0008; cursor: pointer; touch-action: manipulation; }
-  #press:active { transform: translateX(-50%) translateY(5px); box-shadow: 0 1px 0 #8a6408, 0 4px 10px #0008; }
-  #press:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
-  @media (max-width: 600px) {
-    #hud { padding: 6px 9px; min-width: 116px; }
-    #score { font-size: 19px; }
-    #settings.autoPlace.closed { --width: min(42vw, 170px); }
-    #press { min-width: 180px; min-height: 76px; font-size: 28px; } /* nút to cho ngón cái */
-    #settings.autoPlace { --width: 200px; }
-  }
-  @media (max-height: 480px) {
-    #press { left: auto; right: 12px; transform: none; bottom: 16px; min-width: 112px; min-height: 50px; }
-    #press:active { transform: translateY(4px); }
-    #aim { bottom: 14px; left: 10px; transform: none; width: min(46vw,210px); }
-  }
-  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #ddd;
-             font: 16px/1.5 system-ui, sans-serif; background: #111; transition: opacity .4s; }
-</style>
+<link rel="stylesheet" href="game.css">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -57,18 +15,36 @@
 </script>
 </head>
 <body>
-<section id="hud">
-  <div id="score"></div>
-  <div id="combo"></div>
-  <div id="meter"><div id="fill"></div></div>
-  <div id="fever"></div>
-  <div id="count" aria-live="polite"></div>
-</section>
-<div id="aim">
-  <span id="feedback" role="status">Dập khi vạch vào vùng xanh</span>
-  <div id="track"><i id="needle" hidden></i></div>
-</div>
-<button id="press" type="button" aria-label="Dập lon (phím Space)">DẬP</button>
+<header>
+  <div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M4 4h40v7H29v7h10v7H9v-7h10v-7H4zm0 33h40v7H4zM9 28h30l-5 3 5 3H9l5-3z"/></svg>
+    <div><strong>BẸP!</strong><small>XƯỞNG DẬP LON</small></div>
+  </div>
+  <section id="hud">
+    <div class="points"><small>ĐIỂM</small><b id="score"></b></div>
+    <div class="power">
+      <div class="line"><b id="combo"></b><span id="fever"></span></div>
+      <div id="meter"><div id="fill"></div></div>
+    </div>
+    <div class="total"><small>ĐÃ DẬP</small><b id="count" aria-live="polite"></b></div>
+  </section>
+  <nav>
+    <button id="view" aria-label="Đổi góc máy" title="Đổi góc máy"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg></button>
+    <button id="gear" aria-label="Cài đặt" title="Cài đặt" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></svg></button>
+  </nav>
+</header>
+<footer>
+  <div class="contact">
+    <canvas id="patch" width="128" height="128" aria-hidden="true"></canvas>
+    <div><small>DIỆN TÍCH ÉP</small><b id="coverage">—</b></div>
+  </div>
+  <div id="aim">
+    <span id="feedback" role="status">Dập khi vạch vào vùng xanh</span>
+    <div id="track"><i id="needle" hidden></i></div>
+  </div>
+  <button id="press" type="button" aria-label="Dập lon (phím Space)">
+    <svg viewBox="0 0 24 24"><path d="m4 4 8 6 8-6M4 12l8 6 8-6M4 22h16"/></svg>DẬP <kbd>SPACE</kbd>
+  </button>
+</footer>
 <div id="loading">Đang tải xưởng…</div>
 <script type="module" src="main.js"></script>
 </body>

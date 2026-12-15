@@ -12,7 +12,7 @@ import Stats from 'three/addons/libs/stats.module.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { models, shapeCan } from './cans.js';
 import { Round, FEVER_GOAL, FEVER_SECONDS } from './scoring.js';
-import { CAN_HEIGHT, BODY_BOTTOM, BODY_TOP, MIN_HEIGHT, deform, crushForHeight, canTop } from './crush.js';
+import { CAN_HEIGHT, BODY_BOTTOM, BODY_TOP, MIN_HEIGHT, HALF_PRESS, silhouette, contactPatch, deform, crushForHeight, canTop } from './crush.js';
 import { sfx, Particles, sound, saveSound, resetSound } from './fx.js';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
 
@@ -36,9 +36,10 @@ document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 50);
-camera.position.set(0.85, 1.4, 1.55);
+camera.position.set(.48, 1.22, 1.02);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0.4, 0.6, 0);
+controls.target.set(.04, .85, 0);
+controls.saveState();
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.49;
 controls.minDistance = 0.25;
@@ -166,7 +167,7 @@ press.add(cylinder);
 const ram = new THREE.Group();
 const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.3, 32), steel);
 rod.position.y = 0.15;
-const head = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.035, 0.11), steel);
+const head = new THREE.Mesh(new THREE.BoxGeometry(HALF_PRESS * 2, 0.035, HALF_PRESS * 2), steel);
 const guide = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, GUIDE_Z * 2 + 0.03), darkSteel);
 guide.position.y = 0.03;
 ram.add(rod, head, guide);
@@ -186,7 +187,9 @@ function canProfile() {
   const bodyEnd = p.length - 1;
   p.push([0.0322, 0.104], [0.030, 0.108], [0.0278, 0.1115], [0.0272, 0.1135],
     [0.0284, 0.1145], [0.0286, 0.1152], [0.0278, 0.1158], [0.0262, 0.1150],
-    [0.0255, 0.1100], [0.020, 0.1095], [0, 0.1095]);
+    [0.0255, 0.1100]);
+  // Chia nhỏ nắp để đường gấp không kéo cả tam giác dài từ vành vào tâm.
+  for (let j = 12; j >= 0; j--) p.push([j * .002, .1095]);
   return { pts: p.map(([r, y]) => new THREE.Vector2(r, y)), bodyStart, bodyEnd };
 }
 
@@ -248,7 +251,8 @@ function mold(type) {
       ...canTextures(bodyStart / (pts.length - 1), bodyEnd / (pts.length - 1), type),
       metalness: 1, roughness: .22, clearcoat: 1, clearcoatRoughness: .06,
     });
-    molds.set(type, { geometry, material, src, radius });
+    const outline = silhouette(src, pts.length, geometry.parameters.segments);
+    molds.set(type, { geometry, material, src, radius, outline });
   }
   return molds.get(type);
 }
@@ -268,12 +272,11 @@ function makeCan() {
   can.userData = { crush: 0, seed: seedCounter++, type, radius };
   return can;
 }
-function setCrush(can, c) {
-  if (c <= can.userData.crush + 0.002) return; // biến dạng dẻo: chỉ bẹp thêm, không bật lại
-  can.userData.crush = c;
+function setCrush(can, c, contact) {
+  can.userData.crush = Math.max(can.userData.crush, c);
   const pos = can.geometry.attributes.position;
   const { type, seed } = can.userData;
-  deform(mold(type).src, pos.array, c, seed, type);
+  deform(mold(type).src, pos.array, c, seed, type, contact);
   pos.needsUpdate = true;
   can.geometry.computeVertexNormals();
   can.geometry.computeBoundingSphere();
@@ -470,16 +473,52 @@ const hud = {
   el: document.getElementById('count'),
   n: Number(localStorage.getItem('dapLon.count')) || 0,
   add() { this.n++; localStorage.setItem('dapLon.count', this.n); this.show(); },
-  show() { this.el.textContent = `Đã dập: ${this.n.toLocaleString('vi-VN')} lon`; },
+  show() { this.el.textContent = this.n.toLocaleString('vi-VN') + ' lon'; },
 };
 hud.show();
+
+const patchCanvas = document.getElementById('patch');
+function drawContact(contact) {
+  const ctx = patchCanvas.getContext('2d');
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.strokeStyle = '#546574';
+  ctx.lineWidth = 2;
+  document.getElementById('coverage').textContent = contact ? Math.round(contact.coverage * 100) + '%' : '0%';
+  if (!contact) {
+    ctx.strokeRect(22, 22, 84, 84);
+    return;
+  }
+  const xs = contact.world.map(p => p[0]), zs = contact.world.map(p => p[1]);
+  const x0 = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const z0 = (Math.min(...zs) + Math.max(...zs)) / 2;
+  const scale = 45 / Math.max(Math.max(...xs) - x0, Math.max(...zs) - z0);
+  ctx.save();
+  ctx.translate(64 - x0*scale, 64 - z0*scale);
+  const h = scale * HALF_PRESS;
+  ctx.fillStyle = '#58edc414';
+  ctx.fillRect(-h, -h, h*2, h*2);
+  for (const polygon of [contact.world, contact.patch]) {
+    ctx.beginPath();
+    for (const [x,z] of polygon) ctx.lineTo(x*scale, z*scale);
+    ctx.closePath();
+    ctx.fillStyle = polygon === contact.world ? '#516170' : '#58edc4';
+    ctx.fill();
+  }
+  ctx.setLineDash([5,4]);
+  ctx.strokeStyle = '#f5f8fa';
+  ctx.strokeRect(-h, -h, h*2, h*2);
+  ctx.restore();
+}
+drawContact();
 
 // ---------- Búa dập ----------
 const RAM_TOP = ram.position.y;
 const HEAD_HALF = 0.0175;
 const RAM_BOTTOM = BELT_Y + MIN_HEIGHT + HEAD_HALF;  // đáy đầu búa dừng ở 3,2 cm trên băng chuyền
 const DOWN = 0.11, HOLD = 0.05, UP = 0.28;       // giây
-const inRange = can => Math.abs(can.position.x) <= .055 + can.userData.radius;                          // nửa bề rộng đầu búa + bán kính lon
+const LOCK = .025, RELEASE = DOWN + HOLD + .18;
+const inRange = can => Math.abs(can.position.x) <= HALF_PRESS + can.userData.radius;
+const contacts = new Map();
 let stroke = -1;      // -1: búa đang nghỉ; còn lại là thời gian từ lúc bấm
 let impacted = false;
 let freeze = 0;       // hit-stop
@@ -496,7 +535,7 @@ function announce(message) {
   feedbackTime = .8;
 }
 function refreshScore() {
-  ui.score.textContent = round.score.toLocaleString('vi-VN') + ' điểm';
+  ui.score.textContent = round.score.toLocaleString('vi-VN');
   ui.combo.textContent = 'Combo ' + round.combo + '  ·  ×' + round.multiplier;
   document.body.classList.toggle('hot', round.fever > 0);
   head.material.emissive.setHex(round.fever > 0 ? 0xff5800 : round.combo >= 10 ? 0x996000 : 0);
@@ -516,12 +555,12 @@ function updateTiming(dt) {
   let nearest = Infinity;
   for (const can of cans) {
     if (can.userData.crush >= .6 || can.userData.skipped) continue;
-    if (can.position.x > .055 + can.userData.radius) {
+    if (can.position.x > HALF_PRESS + can.userData.radius) {
       can.userData.skipped = true;
       if (round.combo) miss();
       continue;
     }
-    const predicted = can.position.x + BELT_SPEED * DOWN;
+    const predicted = can.position.x + BELT_SPEED * LOCK;
     if (Math.abs(predicted) < Math.abs(nearest)) nearest = predicted;
   }
   const charge = round.combo % FEVER_GOAL;
@@ -536,6 +575,7 @@ function updateTiming(dt) {
 function pressRam() {
   if (stroke >= 0) return;
   scored = false;
+  contacts.clear();
   sfx.unlock(); // trình duyệt chỉ cho phát âm sau thao tác của người chơi
   stroke = 0; impacted = false; strokeHits.clear();
 }
@@ -558,15 +598,17 @@ const floorY = (p) => {
   return 0;
 };
 const _p = new THREE.Vector3(), _v = new THREE.Vector3();
-function burst(can) {
+function burst(can, contact) {
   const { type, radius, crush } = can.userData;
   const top = canTop(crush, type.height);
   const effect = type.filling === 'random' ? Object.values(fillings)[Math.floor(Math.random()*3)] : fillings[type.filling];
   const tint = new THREE.Color(type.accent);
-  const count = effect === candy ? 26 : effect === confetti ? 58 : 90;
+  const count = (effect === candy ? 26 : effect === confetti ? 58 : 90) * contact.coverage;
+  const cx = THREE.MathUtils.clamp(can.position.x, -HALF_PRESS, HALF_PRESS);
+  const spread = radius * Math.sqrt(contact.coverage);
   for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2, sp = 0.4 + Math.random() * 1.4;
-    _p.set(can.position.x + Math.sin(a) * radius, BELT_Y + Math.random() * top, can.position.z + Math.cos(a) * radius);
+    _p.set(cx + Math.sin(a) * spread, BELT_Y + Math.random() * top, can.position.z + Math.cos(a) * spread);
     _v.set(Math.sin(a) * sp, 0.2 + Math.random() * 1.3, Math.cos(a) * sp);
     if (effect === droplets) effect.spawn(_p, _v, 1.2, .0015 + Math.random() * .003, 0, tint);
     else {
@@ -576,7 +618,7 @@ function burst(can) {
   }
   for (let i = 0; i < 7; i++) {            // vài mảnh nhôm/sơn bong ra
     const a = Math.random() * Math.PI * 2, sp = 0.3 + Math.random() * 0.9;
-    _p.set(can.position.x + Math.sin(a) * 0.04, BELT_Y + top, can.position.z + Math.cos(a) * 0.04);
+    _p.set(cx + Math.sin(a) * spread, BELT_Y + top, can.position.z + Math.cos(a) * spread);
     _v.set(Math.sin(a) * sp, 0.6 + Math.random() * 1.0, Math.cos(a) * sp);
     flakes.spawn(_p, _v, 1.6, 0.003 + Math.random() * 0.004, 25);
   }
@@ -599,32 +641,42 @@ function updateRam(dt) {
   // Ép mọi lon nằm dưới đầu búa
 
   let gained = 0;
-  for (const can of cans) {
-    const c = crushForHeight(y - HEAD_HALF - BELT_Y, can.userData.type.height);
-    if (!inRange(can) || c <= can.userData.crush + .002) continue;
+  if (!impacted && dt > 0) for (const can of cans) {
+    const c = y === RAM_BOTTOM ? 1 : crushForHeight(y - HEAD_HALF - BELT_Y, can.userData.type.height);
+    if (!inRange(can) || c <= 0) continue;
+    if (!contacts.has(can)) {
+      const { src, outline } = mold(can.userData.type);
+      const contact = contactPatch(src, outline, can.position.x, can.position.z, can.rotation.y);
+      can.userData.depth ??= new Float32Array(src.length / 3);
+      contact.depth = can.userData.depth;
+      if (contact.coverage > 0 && !contact.weights.some((w,i) => w > contact.depth[i])) contact.coverage = 0;
+      contacts.set(can, contact);
+    }
+    const contact = contacts.get(can);
+    if (contact.coverage < .0001) continue;
     const before = can.userData.crush;
-    setCrush(can, c);
+    setCrush(can, c, contact);
     strokeHits.add(can);
     gained = Math.max(gained, c - before);
     if (before < 0.6 && c >= 0.6) {
       hud.add();
       scored = true;
-      // Quy vị trí về lúc đầu dập chạm đáy, kể cả khi một khung hình vượt qua mốc đó.
-      const offset = can.position.x + BELT_SPEED * (DOWN - stroke);
-      const { label, points } = round.hit(offset);
+      const { label, points } = round.hit(can.position.x);
       announce(label + '  +' + points);
       refreshScore();
     }
   }
   if (!impacted && y <= RAM_BOTTOM) {
     impacted = true;
+    const best = [...strokeHits].sort((a,b) => contacts.get(b).coverage - contacts.get(a).coverage)[0];
+    drawContact(contacts.get(best));
     const touching = cans.some(inRange);
     if (strokeHits.size) {                 // ép được lon: "rắc" + nước bắn
       sfx.crush(1);
       for (const can of strokeHits) {
         if (can.userData.burst) continue;
         can.userData.burst = true;           // mỗi lon chỉ xì ga một lần
-        burst(can);
+        burst(can, contacts.get(can));
       }
       navigator.vibrate?.(45);
     } else sfx.clank(touching ? 0.6 : 1);  // nện vào lon đã dẹt, hoặc hụt
@@ -651,7 +703,27 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 // ---------- Bảng cài đặt (góc trái, bấm tiêu đề để mở) ----------
 const gui = new GUI({ title: 'Cài đặt' });
 gui.domElement.id = 'settings';
-gui.close();
+gui.hide();
+const gear = document.getElementById('gear');
+function settings(open) {
+  gui.show(open);
+  gear.setAttribute('aria-expanded', String(open));
+}
+gear.onclick = () => settings(gear.getAttribute('aria-expanded') !== 'true');
+addEventListener('keydown', e => { if (e.key === 'Escape') settings(false); });
+let view = 0;
+document.getElementById('view').onclick = () => {
+  view = (view + 1) % 3;
+  controls.reset();
+  if (view === 1) {
+    controls.target.set(0, .88, 0);
+    camera.position.set(.085, 1.01, .51);
+  } else if (view === 2) {
+    controls.target.set(.23, .68, 0);
+    camera.position.set(.85, 1.4, 1.55);
+  }
+  controls.update();
+};
 gui.add(selection, 'name', [selection.name, ...models.map(m => m.name)]).name('Lon tiếp theo');
 
 const gfxFolder = gui.addFolder('Đồ họa');
@@ -683,9 +755,12 @@ renderer.setAnimationLoop(() => {
   const realDt = Math.min(clock.getDelta(), 0.05);
   let dt = realDt;
   if (freeze > 0) { freeze -= dt; dt = 0; } // hit-stop: dừng hình khoảnh khắc chạm
-  beltTex.offset.x -= dt * BELT_SPEED / BELT_LEN * beltTex.repeat.x;
-  for (const r of rollers) r.rotation.y -= dt * BELT_SPEED / 0.022;
-  updateCans(dt);
+  // Kẹp băng khi ép để mặt dập không quét qua phần lon còn nguyên.
+  const held = stroke < 0 ? 0 : Math.max(0, Math.min(stroke + dt, RELEASE) - Math.max(stroke, LOCK));
+  const beltDt = Math.max(0, dt - held);
+  beltTex.offset.x -= beltDt * BELT_SPEED / BELT_LEN * beltTex.repeat.x;
+  for (const r of rollers) r.rotation.y -= beltDt * BELT_SPEED / 0.022;
+  updateCans(beltDt);
   updateRam(dt);
   updateTiming(dt);
   updatePhysics(dt);
