@@ -105,6 +105,8 @@ export function buildYard(scene, gltf, manager) {
       model.position.sub(new THREE.Vector3(center.x,bounds.min.y,center.z));
       model.traverse(o => {
         if (!o.isMesh) return;
+        // Xe quét 3D dùng màu có sẵn nhưng GTAO vẫn cần pháp tuyến để tính bóng.
+        if (!o.geometry.hasAttribute('normal')) o.geometry.computeVertexNormals();
         if (o.material.map) o.material.map.anisotropy = 4;
         if (o.material.isMeshBasicMaterial) o.material.toneMapped = false;
       });
@@ -119,7 +121,7 @@ export function buildYard(scene, gltf, manager) {
   }
   scan('wreck.glb', [
     [.27,.32,-2.89,-2.71,.39],
-    [-3.4,-.07,.45,-1.24,.42],
+    [-4.25,-.07,2.21,-1.24,.42],
   ]);
   scan('multicab.glb', [
     [-2.27,.41,-2.73,-1.97,.435],
@@ -162,7 +164,7 @@ export function buildYard(scene, gltf, manager) {
   gltf.load('assets/yard/tyre.gltf', ({scene:model}) => {
     const center = new THREE.Box3().setFromObject(model).getCenter(new THREE.Vector3());
     model.position.sub(center);
-    for (const [x,z,n] of [[-.61,-1.04,3],[-.29,-1.04,2],[1.35,-1.02,4],[-2,.1,3],[1.58,1.48,5]]) {
+    for (const [x,z,n] of [[-.61,-1.04,3],[-.29,-1.04,2],[1.35,-1.02,4],[-2.21,1.13,3],[1.58,1.48,5]]) {
       const g = group(x,z,0);
       shade(g,.6,.6);
       for (let i=0;i<n;i++) {

@@ -1,6 +1,7 @@
 // Giai đoạn 1: dựng cảnh xưởng dập lon. Đơn vị: mét.
 import * as THREE from 'three';
 import { buildFlag, pole } from './flag.js';
+import { buildTruck, feedCan, leadTime } from './truck.js';
 import { buildYard } from './yard.js';
 import { machines, inventory, settleRound, equip, personalize, prices, runCommand } from './garage.js';
 import { createPress, GLINT_LAYER } from './presses.js';
@@ -108,7 +109,7 @@ function showYard() {
   simple.visible = minimal;
   scene.environment = minimal ? reflection : environment ?? reflection;
   scene.background = minimal || !environment ? new THREE.Color(0x94a9b7) : environment;
-  scene.fog = minimal ? new THREE.Fog(0x94a9b7,1.5,7) : scenery.fog;
+  scene.fog = minimal ? new THREE.Fog(0x94a9b7,7,14) : scenery.fog;
   scene.backgroundIntensity = .75;
   scene.backgroundBlurriness = .035;
 }
@@ -192,6 +193,8 @@ for (const x of [-0.7, 0.7]) for (const z of [-1, 1]) {
   conveyor.add(leg);
 }
 shadowAll(conveyor);
+const entry = -BELT_LEN / 2 + .05;
+buildTruck(scene,entry,BELT_Y);
 
 // ---------- Máy dập (dựng bằng code để giai đoạn 2 cho búa chuyển động) ----------
 const {press,ram,head,select:stylePress,shimmer} = createPress(BELT_Y);
@@ -313,23 +316,31 @@ function setCrush(can, c, contact) {
 // ---------- Lon chạy trên băng chuyền ----------
 const cans = [];
 let nextSpawn = .25;
+function positionCan(can) {
+  const {beltX,lane,yaw} = can.userData;
+  can.position.x = beltX;
+  feedCan(can,(beltX-entry)/round.speed,entry,BELT_Y,lane,yaw);
+}
 function spawnCan(x) {
   const can = makeCan();
-  can.position.x=x;
-  can.position.y = BELT_Y;
-  can.position.z = (Math.random() - .5) * .02;
-  can.rotation.y = Math.random() * Math.PI * 2;
+  Object.assign(can.userData,{beltX:x,lane:(Math.random()-.5)*.02,yaw:Math.random()*Math.PI*2});
+  positionCan(can);
   scene.add(can);
   cans.push(can);
 }
 function updateCans(dt) {
-  for (const can of cans) can.position.x += round.speed * dt;
-  // Gần cuối băng: giao lon cho vật lý để nó tự lật qua con lăn và rơi vào thùng, giữ nguyên hình bẹp
-  while (cans.length && cans[0].position.x > BELT_LEN / 2 - 0.04) toPhysics(cans.shift());
+  if (!dt) return;
+  for (const can of cans) {
+    can.userData.beltX += round.speed*dt;
+    positionCan(can);
+  }
+  while (cans.length && cans[0].position.x > BELT_LEN / 2 - .04) toPhysics(cans.shift());
   const last = cans[cans.length - 1];
-  if (!last || last.position.x > -BELT_LEN / 2 + 0.05 + nextSpawn) {
-    spawnCan(-BELT_LEN / 2 + 0.05);
-    nextSpawn = 0.16 + Math.random() * 0.22; // khoảng cách lon kế tiếp
+  // Đặt lon kế tiếp trên xe sớm để giữ nguyên khoảng cách khi chạm băng.
+  const nextX = last ? last.userData.beltX-nextSpawn : entry;
+  if (nextX >= entry-round.speed*leadTime) {
+    spawnCan(nextX);
+    nextSpawn = .16+Math.random()*.22;
   }
 }
 // Sinh từ trước ra sau: cans[0] luôn là lon gần cuối băng nhất (updateCans dựa vào thứ tự này)
@@ -415,7 +426,7 @@ function loadDecorations() {
     scenery.add(g.scene);
   });
   gltf.load('assets/drill_press_01/drill_press_01_1k.gltf', (g) => {
-    g.scene.position.set(-1.05, 0, -0.45);
+    g.scene.position.set(1.92, 0, -.86);
     g.scene.rotation.y = 0.6;
     shadowAll(g.scene);
     scenery.add(g.scene);
@@ -996,7 +1007,10 @@ function updateRam(dt) {
 // Input: phím Space, nút DẬP, hoặc chạm/nhấp nhanh vào cảnh (kéo thì xoay camera)
 addEventListener('keydown', (e) => {
   if (savedView) {
-    if (e.code === 'Escape') exitPreview();
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      if (!e.repeat) exitPreview();
+    }
     return;
   }
   if (result.open || options.open || shop.open || e.repeat) return;
@@ -1050,19 +1064,58 @@ function openOptions() {
 gear.onclick = document.getElementById('endSettings').onclick = openOptions;
 document.getElementById('done').onclick = () => options.close();
 options.onclose = () => gear.setAttribute('aria-expanded', 'false');
-const previewButton = document.getElementById('preview');
 const spin = document.getElementById('spin');
 function setSpin(on) {
   controls.autoRotate = on;
   spin.setAttribute('aria-pressed',String(on));
 }
-function tourView(closeUp) {
+// Các lon xem thử dùng chung khuôn, không lấy lon từ ván đang dừng.
+const demoCans = [];
+let demoTime = 0;
+function truckDemo(on) {
+  if (on && !demoCans.length) {
+    for (const type of models.slice(0,8)) {
+      const {geometry,material} = mold(type);
+      const can = new THREE.Mesh(geometry,material);
+      scene.add(can);
+      demoCans.push(can);
+    }
+  }
+  if (!demoCans.length) return;
+  for (const can of cans) can.visible = !on;
+  for (const can of demoCans) can.visible = on;
+  if (on) updateDemo(0);
+  else beltTex.offset.x = savedView.beltOffset;
+}
+function updateDemo(dt) {
+  demoTime += dt;
+  beltTex.offset.x -= dt*.395/BELT_LEN*beltTex.repeat.x;
+  demoCans.forEach((can,i)=>{
+    const t = (demoTime+.55+i*.68)%(demoCans.length*.68)-leadTime;
+    can.position.x = entry+.395*t;
+    feedCan(can,t,entry,BELT_Y,0,i*2);
+    if (can.position.x > BELT_LEN/2) {
+      const fall = (can.position.x-BELT_LEN/2)/.395;
+      can.position.y -= 4.905*fall*fall;
+      can.rotation.z = -fall*4;
+      can.visible = can.position.y > BIN.y0;
+    }
+  });
+}
+function tourView(mode) {
+  savedView.truck = mode === 'truck';
+  truckDemo(savedView.truck);
   setSpin(false);
   // Xả quán tính trước khi đặt góc mới.
   controls.enableDamping = false;
   controls.update();
   controls.enableDamping = true;
-  if (closeUp) {
+  if (savedView.truck) {
+    controls.target.set(-1.93,.96,0);
+    const halfWidth = Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*camera.aspect;
+    const distance = Math.max(4.72,2.18/halfWidth);
+    camera.position.copy(controls.target).add(new THREE.Vector3(.44,.36,.83).multiplyScalar(distance));
+  } else if (mode === 'flag') {
     controls.target.copy(pole).add(new THREE.Vector3(.68,2.39,-.1));
     const halfWidth = Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*camera.aspect;
     const distance = Math.max(2.85,.92/halfWidth);
@@ -1073,17 +1126,25 @@ function tourView(closeUp) {
   }
   controls.update();
 }
-previewButton.onclick = () => {
-  if (document.body.dataset.state !== 'ready') return;
-  savedView = { eye:camera.position.clone(), target:controls.target.clone(), limit:controls.maxDistance };
+function enterPreview(event) {
+  if (savedView) return;
+  const state = document.body.dataset.state;
+  const dialog = event.currentTarget.closest('dialog');
+  savedView = {
+    state, dialog, trigger:event.currentTarget, beltOffset:beltTex.offset.x,
+    eye:camera.position.clone(), target:controls.target.clone(), limit:controls.maxDistance,
+  };
+  down = null;
+  dialog?.close();
   document.body.dataset.state = 'preview';
   if (!yardLoaded) loadYard();
   showYard();
   controls.maxDistance = 10;
   controls.autoRotateSpeed = .65;
-  tourView(false);
+  tourView('yard');
   document.getElementById('exitTour').focus();
-};
+}
+for (const button of document.querySelectorAll('[data-preview]')) button.onclick = enterPreview;
 function exitPreview() {
   if (!savedView) return;
   setSpin(false);
@@ -1094,21 +1155,34 @@ function exitPreview() {
   controls.target.copy(savedView.target);
   controls.update();
   controls.enableDamping = true;
+  truckDemo(false);
+  const {state,dialog,trigger} = savedView;
   savedView = null;
   showYard();
   down = null;
-  document.body.dataset.state = 'ready';
-  previewButton.focus();
+  document.body.dataset.state = state;
+  clock.getDelta();
+  // Vòng vẽ dừng khi hộp tạm dừng mở, nên khôi phục nền trước.
+  if (dialog === paused) renderScene();
+  dialog?.showModal();
+  trigger.focus();
 }
 document.getElementById('exitTour').onclick = exitPreview;
-document.getElementById('yardView').onclick = () => tourView(false);
-document.getElementById('flagView').onclick = () => tourView(true);
+document.getElementById('yardView').onclick = () => tourView('yard');
+document.getElementById('flagView').onclick = () => tourView('flag');
+document.getElementById('truckView').onclick = () => tourView('truck');
 spin.onclick = () => setSpin(!controls.autoRotate);
 controls.addEventListener('start', () => { if (savedView) setSpin(false); });
 
 function setView() {
   controls.reset();
-  if (horizontal) {
+  controls.maxDistance = view===3 ? 8 : 3;
+  if (view===3) {
+    controls.target.set(-1.32,1,0);
+    const halfWidth = Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*camera.aspect;
+    camera.position.copy(controls.target).add(new THREE.Vector3(.14,.44,.887)
+      .multiplyScalar(Math.max(4.6,2.65/halfWidth)));
+  } else if (horizontal) {
     const [x,y,z] = [[.32,1.86,.58],[.09,1.5,.22],[.72,2.47,.96]][view];
     controls.target.set(0,.84,view===1 ? .01 : -.093);
     camera.position.set(x,y,z);
@@ -1122,7 +1196,7 @@ function setView() {
   controls.update();
 }
 document.getElementById('view').onclick = () => {
-  view = (view+1)%3;
+  view = (view+1)%4;
   setView();
 };
 gui.add(selection, 'name', [selection.name, ...models.map(m => m.name)]).name('Lon tiếp theo');
@@ -1172,9 +1246,15 @@ function advanceGame(realDt) {
   flakes.update(dt, floorY);
 }
 
+function renderScene() {
+  if (composer) composer.render();
+  else renderer.render(scene,camera);
+}
+
 renderer.setAnimationLoop(() => {
   const realDt = Math.min(clock.getDelta(), 0.05);
   if (paused.open) return;
+  if (savedView?.truck) updateDemo(realDt);
   shimmer(clock.elapsedTime, lite());
   if (scenery.visible && waveFlag) waveFlag(clock.elapsedTime);
   if (document.body.dataset.state === 'playing') advanceGame(realDt);
@@ -1182,8 +1262,7 @@ renderer.setAnimationLoop(() => {
   const amp = trauma * trauma * 0.012;
   shake.set((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
   camera.position.add(shake);
-  if (composer) composer.render();
-  else renderer.render(scene,camera);
+  renderScene();
   camera.position.sub(shake);
   trauma = Math.max(0, trauma - 2.5 * realDt); // rung tắt dần, kể cả lúc hit-stop
   autoQuality(realDt);
