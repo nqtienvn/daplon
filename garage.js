@@ -34,6 +34,15 @@ function save(storage, { coins, owned, active, custom }) {
   storage.setItem('dapLon.garage', JSON.stringify({ coins, owned:owned.map(m => m.id), active:active.id, custom }));
 }
 
+export function runCommand(storage, command) {
+  if (command !== '/quangtien123') return false;
+  const wallet = inventory(storage);
+  wallet.coins += 30000;
+  if (!Number.isSafeInteger(wallet.coins)) return false;
+  save(storage,wallet);
+  return wallet;
+}
+
 export const prices = { name:2000, color:5000 };
 
 export function personalize(storage, id, key, value) {

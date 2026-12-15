@@ -1,7 +1,7 @@
 // Giai đoạn 1: dựng cảnh xưởng dập lon. Đơn vị: mét.
 import * as THREE from 'three';
 import { buildYard } from './yard.js';
-import { machines, inventory, settleRound, equip, personalize, prices } from './garage.js';
+import { machines, inventory, settleRound, equip, personalize, prices, runCommand } from './garage.js';
 import { createPress } from './presses.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -714,6 +714,35 @@ function setupCustomization(wallet) {
     };
   }
 }
+// API cục bộ dùng chung với ô nhập lệnh trong cửa hàng.
+function command(value) {
+  const wallet = runCommand(localStorage,value);
+  if (!wallet) return false;
+  if (shop.open) showShop();
+  else showWallet(wallet);
+  return wallet.coins;
+}
+window.dapLon = { command };
+
+const commandForm = document.getElementById('commandForm');
+const commandInput = document.getElementById('commandInput');
+const commandResult = commandForm.querySelector('output');
+const toggleCommand = document.getElementById('toggleCommand');
+function toggleInput(open) {
+  commandForm.hidden = !open;
+  toggleCommand.setAttribute('aria-expanded',String(open));
+  commandInput.value = commandResult.value = '';
+  if (open) commandInput.focus();
+}
+toggleCommand.onclick = () => toggleInput(commandForm.hidden);
+shop.addEventListener('close', () => toggleInput(false));
+commandForm.onsubmit = event => {
+  event.preventDefault();
+  const balance = command(commandInput.value.trim());
+  commandResult.value = balance === false ? 'Lệnh không hợp lệ.' : '+30.000 xu';
+  commandInput.value = '';
+};
+
 document.getElementById('openShop').onclick = document.getElementById('endShop').onclick = showShop;
 document.getElementById('closeShop').onclick = () => shop.close();
 addEventListener('storage', e => {

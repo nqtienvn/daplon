@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inventory, settleRound, equip, personalize } from './garage.js';
+import { inventory, settleRound, equip, personalize, runCommand } from './garage.js';
 import { Round } from './scoring.js';
 
 function savedGame(total) {
@@ -119,4 +119,16 @@ test('Ba máy ngang có giá riêng, hai máy TN lưu tùy chỉnh độc lập'
   assert.ok(equip(storage,'tn15'));
   assert.equal(inventory(storage).custom.tn15.name,undefined);
   assert.equal(inventory(storage).coins,0);
+});
+
+test('Lệnh cộng 30.000 xu mỗi lần và giữ nguyên máy đã tùy chỉnh', () => {
+  const storage = savedGame(2600);
+  equip(storage,'air');
+  personalize(storage,'air','name','An');
+  const before = inventory(storage);
+  assert.equal(runCommand(storage,'/quangtien12'),false);
+  assert.deepEqual(inventory(storage),before);
+  assert.equal(runCommand(storage,'/quangtien123').coins,30100);
+  runCommand(storage,'/quangtien123');
+  assert.deepEqual(inventory(storage),{...before,coins:60100});
 });

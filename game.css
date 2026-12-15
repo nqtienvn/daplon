@@ -239,3 +239,9 @@ body:not([data-state="ready"]) #openShop { display:none }
   #catalog.side .machine:last-child { grid-column:span 2; display:grid; grid-template-columns:1fr 1fr; align-items:center }
   #catalog.side .machine:last-child canvas { grid-row:span 2; max-height:125px; object-fit:contain }
 }
+
+#commandForm[hidden] { display:none }
+#commandForm { margin-bottom:12px }
+#commandForm button { padding:9px }
+#commandForm output { grid-column:1/-1; color:var(--mint) }
+#commandForm output:empty { display:none }
