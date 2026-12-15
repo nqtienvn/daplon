@@ -3,6 +3,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HALF_PRESS, SIDE_STOP, SIDE_HEIGHT } from './crush.js';
 
+export const GLINT_LAYER = 1;
+
 function canvasMap(width,height,draw) {
   const c = document.createElement('canvas');
   c.width = width; c.height = height;
@@ -272,6 +274,7 @@ export function createPress(beltY) {
       const star = new THREE.Sprite(new THREE.SpriteMaterial({
         map:sparkle, blending:THREE.AdditiveBlending, transparent:true, depthWrite:false,
       }));
+      star.layers.set(GLINT_LAYER);
       const side=j%2 ? -1 : 1;
       star.position.set(side*(span/2-.016),.345+.079*(j%3===0?1:0),.108);
       if(j>=4) star.position.set(side*.107,.462+.044*Math.cos(j),.133);

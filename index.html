@@ -63,7 +63,16 @@
   <button id="press" type="button">
     <svg viewBox="0 0 24 24"><path d="m4 4 8 6 8-6M4 12l8 6 8-6M4 22h16"/></svg><span id="action">BẮT ĐẦU</span> <kbd>SPACE</kbd>
   </button>
+  <button id="preview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>Xem khung cảnh</button>
 </footer>
+<section id="tour" aria-label="Xem khung cảnh">
+  <button id="exitTour">← Quay lại</button>
+  <div class="tourBar">
+    <button id="yardView">Toàn cảnh</button>
+    <button id="flagView">Cột cờ</button>
+    <button id="spin" aria-pressed="false">Tự xoay</button>
+  </div>
+</section>
 <dialog id="result" aria-labelledby="result-title">
   <div class="line"><h1 id="result-title">Kết quả</h1><span class="purse"><svg><use href="#coinIcon"/></svg><b id="resultWallet"></b></span></div>
   <div class="scoreboard">

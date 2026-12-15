@@ -1,8 +1,9 @@
 // Giai đoạn 1: dựng cảnh xưởng dập lon. Đơn vị: mét.
 import * as THREE from 'three';
+import { buildFlag, pole } from './flag.js';
 import { buildYard } from './yard.js';
 import { machines, inventory, settleRound, equip, personalize, prices, runCommand } from './garage.js';
-import { createPress } from './presses.js';
+import { createPress, GLINT_LAYER } from './presses.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
@@ -55,6 +56,7 @@ document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 50);
+camera.layers.enable(GLINT_LAYER);
 camera.position.set(.43, 1.11, 1.25);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(.025, .956, 0);
@@ -98,13 +100,15 @@ const reflection = new THREE.CanvasTexture(studio);
 reflection.mapping = THREE.EquirectangularReflectionMapping;
 reflection.colorSpace = THREE.SRGBColorSpace;
 scene.add(scenery,simple);
-let yardLoaded = false, environment;
+let yardLoaded = false, environment, waveFlag;
+let savedView = null;
 function showYard() {
-  scenery.visible = !lite();
-  simple.visible = lite();
-  scene.environment = lite() ? reflection : environment ?? reflection;
-  scene.background = lite() || !environment ? new THREE.Color(0x94a9b7) : environment;
-  scene.fog = lite() ? new THREE.Fog(0x94a9b7,1.5,7) : scenery.fog;
+  const minimal = lite() && !savedView;
+  scenery.visible = !minimal;
+  simple.visible = minimal;
+  scene.environment = minimal ? reflection : environment ?? reflection;
+  scene.background = minimal || !environment ? new THREE.Color(0x94a9b7) : environment;
+  scene.fog = minimal ? new THREE.Fog(0x94a9b7,1.5,7) : scenery.fog;
   scene.backgroundIntensity = .75;
   scene.backgroundBlurriness = .035;
 }
@@ -141,6 +145,7 @@ function loadYard() {
 
 // ---------- Sàn ----------
   buildYard(scenery, gltf, manager);
+  waveFlag = buildFlag(scenery);
   loadDecorations();
 }
 
@@ -435,6 +440,19 @@ key.shadow.radius = 4;
 scene.add(key, key.target);
 
 // ---------- Hậu kỳ ----------
+// GTAO thay vật liệu khi tính độ sâu, khiến cả nền trong suốt của tia sáng đổ bóng.
+class SolidGTAOPass extends GTAOPass {
+  render(...args) {
+    const mask = this.camera.layers.mask;
+    this.camera.layers.disable(GLINT_LAYER);
+    try {
+      super.render(...args);
+    } finally {
+      this.camera.layers.mask = mask;
+    }
+  }
+}
+
 let composer;
 function configureEffects(q) {
   if (composer) {
@@ -445,7 +463,7 @@ function configureEffects(q) {
   if (!q.bloom) return;
   composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  if (q.ao) composer.addPass(new GTAOPass(scene, camera, innerWidth, innerHeight));
+  if (q.ao) composer.addPass(new SolidGTAOPass(scene, camera, innerWidth, innerHeight));
   composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .12, .4, .92));
   composer.addPass(new OutputPass());
 }
@@ -483,7 +501,7 @@ if (lite()) document.getElementById('loading').remove();
 // Tự hạ một mức khi FPS trung bình < 45 (bỏ 3 giây đầu lúc đang tải); thôi khi người chơi đã tự chọn
 let perfT = -3, perfFrames = 0;
 function autoQuality(realDt) {
-  if (gfx.choice !== 'Tự động' || document.hidden) return;
+  if (savedView || gfx.choice !== 'Tự động' || document.hidden) return;
   perfT += realDt;
   if (perfT < 0) return;
   perfFrames++;
@@ -594,6 +612,7 @@ function previewMachines(wallet, visible) {
   ring.position.y += .018;
   stage.add(pedestal,ring);
   const cam = new THREE.OrthographicCamera(-.46,.46,.46,-.46,.01,10);
+  cam.layers.enable(GLINT_LAYER);
   cam.position.set(.74,1.42,1.25);
   cam.lookAt(0,1.08,-.04);
   const viewport = renderer.getViewport(new THREE.Vector4());
@@ -976,6 +995,10 @@ function updateRam(dt) {
 
 // Input: phím Space, nút DẬP, hoặc chạm/nhấp nhanh vào cảnh (kéo thì xoay camera)
 addEventListener('keydown', (e) => {
+  if (savedView) {
+    if (e.code === 'Escape') exitPreview();
+    return;
+  }
   if (result.open || options.open || shop.open || e.repeat) return;
   if (e.code === 'KeyP' || (e.code === 'Escape' && !paused.open)) {
     e.preventDefault();
@@ -1027,6 +1050,62 @@ function openOptions() {
 gear.onclick = document.getElementById('endSettings').onclick = openOptions;
 document.getElementById('done').onclick = () => options.close();
 options.onclose = () => gear.setAttribute('aria-expanded', 'false');
+const previewButton = document.getElementById('preview');
+const spin = document.getElementById('spin');
+function setSpin(on) {
+  controls.autoRotate = on;
+  spin.setAttribute('aria-pressed',String(on));
+}
+function tourView(closeUp) {
+  setSpin(false);
+  // Xả quán tính trước khi đặt góc mới.
+  controls.enableDamping = false;
+  controls.update();
+  controls.enableDamping = true;
+  if (closeUp) {
+    controls.target.copy(pole).add(new THREE.Vector3(.68,2.39,-.1));
+    const halfWidth = Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*camera.aspect;
+    const distance = Math.max(2.85,.92/halfWidth);
+    camera.position.copy(controls.target).add(new THREE.Vector3(.19,-.1,1).multiplyScalar(distance));
+  } else {
+    controls.target.set(-.35,1.52,-1.28);
+    camera.position.set(1.36,2.92,4.97);
+  }
+  controls.update();
+}
+previewButton.onclick = () => {
+  if (document.body.dataset.state !== 'ready') return;
+  savedView = { eye:camera.position.clone(), target:controls.target.clone(), limit:controls.maxDistance };
+  document.body.dataset.state = 'preview';
+  if (!yardLoaded) loadYard();
+  showYard();
+  controls.maxDistance = 10;
+  controls.autoRotateSpeed = .65;
+  tourView(false);
+  document.getElementById('exitTour').focus();
+};
+function exitPreview() {
+  if (!savedView) return;
+  setSpin(false);
+  controls.enableDamping = false;
+  controls.update();
+  controls.maxDistance = savedView.limit;
+  camera.position.copy(savedView.eye);
+  controls.target.copy(savedView.target);
+  controls.update();
+  controls.enableDamping = true;
+  savedView = null;
+  showYard();
+  down = null;
+  document.body.dataset.state = 'ready';
+  previewButton.focus();
+}
+document.getElementById('exitTour').onclick = exitPreview;
+document.getElementById('yardView').onclick = () => tourView(false);
+document.getElementById('flagView').onclick = () => tourView(true);
+spin.onclick = () => setSpin(!controls.autoRotate);
+controls.addEventListener('start', () => { if (savedView) setSpin(false); });
+
 function setView() {
   controls.reset();
   if (horizontal) {
@@ -1097,8 +1176,9 @@ renderer.setAnimationLoop(() => {
   const realDt = Math.min(clock.getDelta(), 0.05);
   if (paused.open) return;
   shimmer(clock.elapsedTime, lite());
+  if (scenery.visible && waveFlag) waveFlag(clock.elapsedTime);
   if (document.body.dataset.state === 'playing') advanceGame(realDt);
-  controls.update();
+  controls.update(realDt);
   const amp = trauma * trauma * 0.012;
   shake.set((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
   camera.position.add(shake);
