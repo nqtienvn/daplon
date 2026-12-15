@@ -83,6 +83,25 @@
     <button id="closeShop" aria-label="Đóng cửa hàng"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
   </div>
   <div id="catalog"></div>
+  <section id="workbench" aria-label="Tùy chỉnh máy đang dùng">
+    <div class="line">
+      <strong id="tuningTitle"></strong>
+      <div id="orientation">
+        <button id="vertical">↓ Dập dọc</button>
+        <button id="horizontal">→ Dập ngang</button>
+      </div>
+    </div>
+    <div class="customRow">
+      <label for="engraving">Khắc tên</label>
+      <input id="engraving" maxlength="20" autocomplete="off" placeholder="Tên của bạn">
+      <button id="saveName"></button>
+    </div>
+    <div class="customRow">
+      <label for="paint">Màu sơn</label>
+      <div class="paints"><input type="color" id="paint"><button id="originalPaint">Màu gốc</button></div>
+      <button id="savePaint"></button>
+    </div>
+  </section>
   <p id="shopNotice" role="status"></p>
 </dialog>
 <dialog id="paused" aria-labelledby="pause-title">

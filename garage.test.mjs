@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inventory, settleRound, equip } from './garage.js';
+import { inventory, settleRound, equip, personalize } from './garage.js';
 import { Round } from './scoring.js';
 
 function savedGame(total) {
@@ -71,4 +71,36 @@ test('Có thể mua thẳng máy cao cấp, không mua khi thiếu xu', () => {
   assert.equal(equip(storage,'inox'),false);
   assert.equal(equip(storage,'unknown'),false);
   assert.equal(inventory(storage).active.id,'titan');
+});
+
+test('Mua tên và màu riêng từng máy, sửa miễn phí và giữ qua ván mới', () => {
+  const storage = savedGame(9500);
+  assert.ok(personalize(storage,'base','name','  Bảo An  '));
+  assert.equal(inventory(storage).coins,7500);
+  assert.ok(personalize(storage,'base','color','#27de23'));
+  assert.equal(inventory(storage).coins,2500);
+  assert.ok(equip(storage,'air'));
+  assert.ok(personalize(storage,'air','horizontal',true));
+  assert.ok(personalize(storage,'air','name','An'));
+  assert.equal(inventory(storage).coins,0);
+  assert.equal(personalize(storage,'air','color','#ff0000'),false);
+  assert.ok(personalize(storage,'base','name','Tiến'));
+  assert.ok(personalize(storage,'base','color','#020304'));
+  const round = new Round();
+  round.hit(0);
+  while (round.lives) round.skipCan();
+  settleRound(storage,round);
+  const wallet = inventory(storage);
+  assert.equal(wallet.coins,1);
+  assert.deepEqual(wallet.custom.air,{horizontal:true,name:'An'});
+  assert.deepEqual(wallet.custom.base,{horizontal:false,name:'Tiến',color:'#020304'});
+});
+
+test('Không trừ xu cho máy chưa sở hữu hoặc thiết lập không hợp lệ', () => {
+  const storage = savedGame(7000);
+  for (const [key,value] of [['name','  '],['name','a'.repeat(21)],['color','blue'],['horizontal',1],['other',5]]) {
+    assert.equal(personalize(storage,'base',key,value),false);
+  }
+  assert.equal(personalize(storage,'titan','name','T'),false);
+  assert.equal(inventory(storage).coins,7000);
 });

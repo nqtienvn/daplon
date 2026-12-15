@@ -1,8 +1,8 @@
 // Giai đoạn 1: dựng cảnh xưởng dập lon. Đơn vị: mét.
 import * as THREE from 'three';
 import { buildYard } from './yard.js';
-import { machines, inventory, settleRound, equip } from './garage.js';
-import { customizePress } from './presses.js';
+import { machines, inventory, settleRound, equip, personalize, prices } from './garage.js';
+import { createPress } from './presses.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
@@ -23,7 +23,7 @@ await RAPIER.init();
 
 const BELT_Y = 0.8;          // mặt băng chuyền
 const BELT_LEN = 1.6;
-const BELT_W = 0.16;
+const BELT_W = 0.19;
 let round = new Round();
 const QUALITY = {
   'Siêu nhẹ': { pr:.7, shadow:0, particles:.16, bin:6 },
@@ -55,9 +55,9 @@ document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 50);
-camera.position.set(.48, 1.02, 1.1);
+camera.position.set(.43, 1.11, 1.25);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(.04, .85, 0);
+controls.target.set(.025, .956, 0);
 controls.saveState();
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.49;
@@ -189,43 +189,11 @@ for (const x of [-0.7, 0.7]) for (const z of [-1, 1]) {
 shadowAll(conveyor);
 
 // ---------- Máy dập (dựng bằng code để giai đoạn 2 cho búa chuyển động) ----------
-const press = new THREE.Group();
+const {press,ram,head,select:stylePress,shimmer} = createPress(BELT_Y);
 scene.add(press);
+let horizontal = false;
+let view = 0;
 
-// Khung chữ C (cột phía sau) để mặt trước thoáng, nhìn rõ lon bị dập
-const anvil = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.36), plate);
-anvil.position.set(0, BELT_Y - 0.07, -0.04);
-press.add(anvil);
-const column = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.66, 0.08), paintYellow);
-column.position.set(0, BELT_Y + 0.2, -0.2);
-press.add(column);
-const beam = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.4), paintYellow);
-beam.position.set(0, BELT_Y + 0.5, -0.06);
-press.add(beam);
-const GUIDE_Z = BELT_W / 2 + 0.04; // ngoài mép băng chuyền, lon chạy lọt giữa hai thanh
-for (const z of [-1, 1]) { // hai thanh dẫn hướng hai bên băng chuyền, từ đe lên dầm
-  const g = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.5, 16), steel);
-  g.position.set(0, BELT_Y + 0.205, z * GUIDE_Z);
-  press.add(g);
-}
-const cylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.14, 48), darkSteel);
-cylinder.position.set(0, BELT_Y + 0.61, 0);
-press.add(cylinder);
-
-// Búa: piston + đầu dập, gom thành một nhóm để giai đoạn 2 chỉ đổi position.y
-const ram = new THREE.Group();
-const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.3, 32), steel);
-rod.position.y = 0.15;
-const head = new THREE.Mesh(new THREE.BoxGeometry(HALF_PRESS * 2, 0.035, HALF_PRESS * 2), steel);
-const guide = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, GUIDE_Z * 2 + 0.03), darkSteel);
-guide.position.y = 0.03;
-ram.add(rod, head, guide);
-ram.position.set(0, BELT_Y + 0.2, 0); // đáy đầu dập cao hơn lon ~6cm
-press.add(ram);
-shadowAll(press);
-
-// ---------- Lon nước ngọt 330ml (Ø66 × 115 mm) ----------
-// ponytail: một lưới LatheGeometry duy nhất, giai đoạn 2 biến dạng trực tiếp lưới này.
 function canProfile() {
   const p = [
     [0, 0.010], [0.012, 0.009], [0.020, 0.006], [0.024, 0.002], [0.026, 0], [0.028, 0.001],
@@ -334,15 +302,29 @@ function setCrush(can, c, contact) {
   pos.needsUpdate = true;
   can.geometry.computeVertexNormals();
   can.geometry.computeBoundingSphere();
+  if (horizontal) restOnBelt(can);
 }
 
 // ---------- Lon chạy trên băng chuyền ----------
 const cans = [];
 let nextSpawn = .25;
+function restOnBelt(can) {
+  can.rotation.x = horizontal ? -Math.PI/2 : 0;
+  can.position.z = horizontal ? .091 : can.userData.lane;
+  can.position.y = BELT_Y;
+  if (!horizontal) return;
+  const pos = can.geometry.attributes.position.array;
+  const cos = Math.cos(can.rotation.y), sin = Math.sin(can.rotation.y);
+  let low = 0;
+  for (let i=0;i<pos.length;i+=3) low = Math.min(low, pos[i+2]*cos - pos[i]*sin);
+  can.position.y -= low;
+}
 function spawnCan(x) {
   const can = makeCan();
-  can.position.set(x, BELT_Y, (Math.random() - 0.5) * 0.02);
+  can.position.x=x;
+  can.userData.lane=(Math.random() - .5) * .02;
   can.rotation.y = Math.random() * Math.PI * 2;
+  restOnBelt(can);
   scene.add(can);
   cans.push(can);
 }
@@ -572,7 +554,7 @@ drawContact();
 // ---------- Búa dập ----------
 const RAM_TOP = ram.position.y;
 const HEAD_HALF = 0.0175;
-const RAM_BOTTOM = BELT_Y + MIN_HEIGHT + HEAD_HALF;  // đáy đầu búa dừng ở 3,2 cm trên băng chuyền
+const RAM_BOTTOM = MIN_HEIGHT + HEAD_HALF;  // đáy đầu búa dừng ở 3,2 cm trên băng chuyền
 const DOWN = 0.11, HOLD = 0.05, LOCK = .025;
 let activeMachine = inventory(localStorage).active;
 const inRange = can => Math.abs(can.position.x) <= HALF_PRESS + can.userData.radius;
@@ -586,20 +568,29 @@ const strokeHits = new Set(); // lon bị ép thêm trong cú dập này
 const lives = document.getElementById('lives');
 const result = document.getElementById('result');
 const ui = Object.fromEntries(['score','combo','fever','fill','needle','feedback'].map(id => [id, document.getElementById(id)]));
-head.material = steel.clone();
-const stylePress = customizePress(press, ram, head, column, beam, cylinder, BELT_Y);
+
 const shop = document.getElementById('shop');
 const catalog = document.getElementById('catalog');
 const notice = document.getElementById('shopNotice');
 function useMachine(wallet) {
   activeMachine = wallet.active;
-  stylePress(activeMachine);
+  const config = wallet.custom[activeMachine.id];
+  stylePress(activeMachine,config);
+  if (horizontal !== config.horizontal) {
+    horizontal = config.horizontal;
+    for (const can of cans) restOnBelt(can);
+    view=0;
+    setView();
+  }
   showWallet(wallet);
 }
 useMachine(inventory(localStorage));
 
 // Vẽ ảnh các máy bằng cùng renderer, không tạo thêm ngữ cảnh WebGL.
-function previewMachines() {
+const previews = new Map();
+function previewMachines(wallet) {
+  const missing = machines.filter(m => !previews.has(m.id));
+  if (!missing.length) return;
   const stage = new THREE.Scene();
   stage.background = new THREE.Color(0x15232e);
   stage.environment = scene.environment;
@@ -617,34 +608,49 @@ function previewMachines() {
   const cam = new THREE.OrthographicCamera(-.46,.46,.46,-.46,.01,10);
   cam.position.set(.74,1.42,1.25);
   cam.lookAt(0,1.08,-.04);
-  const images = [];
-  for (const machine of machines) {
-    stylePress(machine);
+  const viewport = renderer.getViewport(new THREE.Vector4());
+  const px = renderer.getPixelRatio();
+  const size = Math.min(320,renderer.domElement.width,renderer.domElement.height);
+  renderer.setViewport(0,0,size/px,size/px);
+  renderer.setScissor(0,0,size/px,size/px);
+  renderer.setScissorTest(true);
+  for (const machine of missing) {
+    const config=wallet.custom[machine.id] ?? {};
+    stylePress(machine,config);
+    if (config.horizontal) {
+      cam.position.set(.57,2.28,.66);
+      cam.lookAt(0,.81,-.14);
+    } else {
+      cam.position.set(.62,1.38,1.27);
+      cam.lookAt(0,1.025,-.04);
+    }
+    pedestal.visible=ring.visible=!config.horizontal;
     ring.material.color.setHex(machine.color);
     const copy = press.clone();
+    copy.children[0].position.y=RAM_TOP;
     stage.add(copy);
     renderer.render(stage, cam);
     const image = document.createElement('canvas');
     image.width = image.height = 300;
-    image.getContext('2d').drawImage(renderer.domElement,0,0,300,300);
-    images.push(image);
+    image.getContext('2d').drawImage(renderer.domElement,0,renderer.domElement.height-size,size,size,0,0,300,300);
+    previews.set(machine.id,image);
     stage.remove(copy);
   }
   for (const part of [pedestal,ring]) {
     part.geometry.dispose();
     part.material.dispose();
   }
-  stylePress(activeMachine);
-  return images;
+  stylePress(activeMachine,wallet.custom[activeMachine.id]);
+  renderer.setScissorTest(false);
+  renderer.setViewport(viewport);
 }
-let previews;
 function showShop() {
   if (!['ready','over'].includes(document.body.dataset.state)) return;
   const wallet = inventory(localStorage);
   useMachine(wallet);
-  previews ??= previewMachines();
+  previewMachines(wallet);
   catalog.replaceChildren();
-  machines.forEach((machine,i) => {
+  machines.forEach(machine => {
     const owned = wallet.owned.includes(machine);
     const current = machine === wallet.active;
     const card = document.createElement('article');
@@ -663,16 +669,61 @@ function showShop() {
       }
       showShop();
     };
-    card.append(previews[i], name, buy);
+    card.append(previews.get(machine.id), name, buy);
     catalog.append(card);
   });
   notice.textContent = '';
+  setupCustomization(wallet);
   if (!shop.open) shop.showModal();
+}
+function setupCustomization(wallet) {
+  const machine = wallet.active;
+  const custom = wallet.custom[machine.id];
+  const name = document.getElementById('engraving');
+  const paint = document.getElementById('paint');
+  const original = '#' + machine.color.toString(16).padStart(6,'0');
+  document.getElementById('tuningTitle').textContent = machine.name;
+  name.value = custom.name ?? '';
+  paint.value = custom.color ?? original;
+  document.getElementById('originalPaint').onclick = () => { paint.value = original; };
+  function apply(key,value) {
+    if (!personalize(localStorage,machine.id,key,value)) {
+      notice.textContent = 'Chưa thể lưu. Kiểm tra số xu và nội dung.';
+      return;
+    }
+    previews.delete(machine.id);
+    const pendingName = name.value, pendingPaint = paint.value;
+    showShop();
+    if (key !== 'name') name.value = pendingName;
+    if (key !== 'color') paint.value = pendingPaint;
+  }
+  for (const [id,side] of [['vertical',false],['horizontal',true]]) {
+    const button = document.getElementById(id);
+    button.setAttribute('aria-pressed',String(side === custom.horizontal));
+    button.onclick = () => { if (side !== custom.horizontal) apply('horizontal',side); };
+  }
+  for (const [key,id,input] of [['name','saveName',name],['color','savePaint',paint]]) {
+    const button = document.getElementById(id);
+    const unlocked = Object.hasOwn(custom,key);
+    button.textContent = unlocked ? 'Lưu' : 'Mở · ' + number(prices[key]) + ' xu';
+    button.disabled = !unlocked && wallet.coins < prices[key];
+    button.onclick = () => {
+      if (key === 'name' && !input.value.trim()) {
+        input.focus();
+        input.setCustomValidity('Nhập tên cần khắc');
+        input.reportValidity();
+        input.oninput = () => input.setCustomValidity('');
+        return;
+      }
+      apply(key,input.value);
+    };
+  }
 }
 document.getElementById('openShop').onclick = document.getElementById('endShop').onclick = showShop;
 document.getElementById('closeShop').onclick = () => shop.close();
 addEventListener('storage', e => {
   if (!['dapLon.count','dapLon.garage'].includes(e.key)) return;
+  previews.clear();
   if (shop.open) showShop();
   else showWallet(inventory(localStorage));
 });
@@ -808,9 +859,11 @@ function burst(can, contact) {
   const count = (effect === candy ? 26 : effect === confetti ? 58 : 90) * contact.coverage * QUALITY[gfx.quality].particles;
   const cx = THREE.MathUtils.clamp(can.position.x, -HALF_PRESS, HALF_PRESS);
   const spread = radius * Math.sqrt(contact.coverage);
+  const sourceZ = horizontal ? can.position.z-top*.5 : can.position.z;
+  const sourceHeight = horizontal ? radius*1.7 : top;
   for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2, sp = 0.4 + Math.random() * 1.4;
-    _p.set(cx + Math.sin(a) * spread, BELT_Y + Math.random() * top, can.position.z + Math.cos(a) * spread);
+    _p.set(cx + Math.sin(a) * spread, BELT_Y + Math.random() * sourceHeight, sourceZ + Math.cos(a) * spread);
     _v.set(Math.sin(a) * sp, 0.2 + Math.random() * 1.3, Math.cos(a) * sp);
     if (effect === droplets) effect.spawn(_p, _v, 1.2, .0015 + Math.random() * .003, 0, tint);
     else {
@@ -820,7 +873,7 @@ function burst(can, contact) {
   }
   for (let i = 0; i < 7; i++) {            // vài mảnh nhôm/sơn bong ra
     const a = Math.random() * Math.PI * 2, sp = 0.3 + Math.random() * 0.9;
-    _p.set(cx + Math.sin(a) * spread, BELT_Y + top, can.position.z + Math.cos(a) * spread);
+    _p.set(cx + Math.sin(a) * spread, BELT_Y + sourceHeight, sourceZ + Math.cos(a) * spread);
     _v.set(Math.sin(a) * sp, 0.6 + Math.random() * 1.0, Math.cos(a) * sp);
     flakes.spawn(_p, _v, 1.6, 0.003 + Math.random() * 0.004, 25);
   }
@@ -845,11 +898,11 @@ function updateRam(dt) {
 
   let gained = 0;
   if (!impacted && dt > 0) for (const can of cans) {
-    const c = y === RAM_BOTTOM ? 1 : crushForHeight(y - HEAD_HALF - BELT_Y, can.userData.type.height);
+    const c = y === RAM_BOTTOM ? 1 : crushForHeight(y - HEAD_HALF, can.userData.type.height);
     if (!inRange(can) || c <= 0) continue;
     if (!contacts.has(can)) {
       const { outline } = can.template;
-      const contact = contactPatch(outline, can.position.x, can.position.z, can.rotation.y);
+      const contact = contactPatch(outline, can.position.x, horizontal ? can.position.y - BELT_Y - .055 : can.position.z, can.rotation.y);
       if (can.userData.crush > 0) {
         const previous = can.geometry.attributes.position.array;
         if (!previous.some((v,i) => i % 3 === 1 && v > MIN_HEIGHT + .0001)) continue;
@@ -943,11 +996,13 @@ function openOptions() {
 gear.onclick = document.getElementById('endSettings').onclick = openOptions;
 document.getElementById('done').onclick = () => options.close();
 options.onclose = () => gear.setAttribute('aria-expanded', 'false');
-let view = 0;
-document.getElementById('view').onclick = () => {
-  view = (view + 1) % 3;
+function setView() {
   controls.reset();
-  if (view === 1) {
+  if (horizontal) {
+    const [x,y,z] = [[.32,1.86,.58],[.09,1.5,.22],[.72,2.47,.96]][view];
+    controls.target.set(0,.84,view===1 ? .01 : -.093);
+    camera.position.set(x,y,z);
+  } else if (view === 1) {
     controls.target.set(0, .88, 0);
     camera.position.set(.085, 1.01, .51);
   } else if (view === 2) {
@@ -955,6 +1010,10 @@ document.getElementById('view').onclick = () => {
     camera.position.set(.85, 1.4, 1.55);
   }
   controls.update();
+}
+document.getElementById('view').onclick = () => {
+  view = (view+1)%3;
+  setView();
 };
 gui.add(selection, 'name', [selection.name, ...models.map(m => m.name)]).name('Lon tiếp theo');
 
@@ -1006,6 +1065,7 @@ function advanceGame(realDt) {
 renderer.setAnimationLoop(() => {
   const realDt = Math.min(clock.getDelta(), 0.05);
   if (paused.open) return;
+  shimmer(clock.elapsedTime, lite());
   if (document.body.dataset.state === 'playing') advanceGame(realDt);
   controls.update();
   const amp = trauma * trauma * 0.012;

@@ -17,11 +17,39 @@ export function inventory(storage) {
     const total = Number.isSafeInteger(count) ? count : 0;
     coins = Math.max(0, total - owned.reduce((sum,m) => sum + m.price, 0));
   }
-  return { coins, owned, active };
+  const custom = {};
+  for (const {id} of owned) {
+    const entry = saved?.custom?.[id];
+    custom[id] = { horizontal:entry?.horizontal === true };
+    if (typeof entry?.name === 'string') custom[id].name = entry.name.slice(0,20);
+    if (typeof entry?.color === 'string' && /^#[a-f0-9]{6}$/i.test(entry.color)) custom[id].color = entry.color;
+  }
+  return { coins, owned, active, custom };
 }
 
-function save(storage, { coins, owned, active }) {
-  storage.setItem('dapLon.garage', JSON.stringify({ coins, owned:owned.map(m => m.id), active:active.id }));
+function save(storage, { coins, owned, active, custom }) {
+  storage.setItem('dapLon.garage', JSON.stringify({ coins, owned:owned.map(m => m.id), active:active.id, custom }));
+}
+
+export const prices = { name:2000, color:5000, horizontal:0 };
+
+export function personalize(storage, id, key, value) {
+  const wallet = inventory(storage);
+  if (!wallet.owned.some(m => m.id === id) || !Object.hasOwn(prices,key)) return false;
+  const entry = wallet.custom[id];
+  const cost = Object.hasOwn(entry,key) ? 0 : prices[key];
+  if (cost > wallet.coins) return false;
+  if (key === 'name') {
+    if (typeof value !== 'string') return false;
+    value = value.trim().normalize('NFC');
+    if (!value || value.length > 20 || /[\x00-\x1f]/.test(value)) return false;
+  }
+  if (key === 'color' && (typeof value !== 'string' || !/^#[a-f0-9]{6}$/i.test(value))) return false;
+  if (key === 'horizontal' && typeof value !== 'boolean') return false;
+  entry[key] = value;
+  wallet.coins -= cost;
+  save(storage,wallet);
+  return true;
 }
 
 const paid = new WeakSet();
