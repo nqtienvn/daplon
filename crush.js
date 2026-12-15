@@ -131,3 +131,60 @@ export function contactPatch(outline, x, z, yaw) {
   const radius = Math.max(...outline.map(([u,v]) => Math.abs(u*dx + v*dz)));
   return { coverage, world, patch, dx, dz, radius, edge: HALF_PRESS - Math.abs(offset) };
 }
+
+export const SIDE_STOP = .061;
+export const SIDE_GAP = .016;
+export const SIDE_HEIGHT = .174;
+
+// Chiếu từng vòng ngang lên mặt ép, giữ cả eo và vai của lon.
+export function sideContact(src, rings, offset, yaw) {
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const left = [], right = [];
+  // Loại các vòng lõm bên trong đáy và nắp.
+  let first=0, last=0;
+  for (let row=1; row<rings; row++) {
+    if (src[row*3+1]<src[first*3+1]) first=row;
+    if (src[row*3+1]>src[last*3+1]) last=row;
+  }
+  for (let row=first; row<=last; row++) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i=row*3; i<src.length; i+=rings*3) {
+      const x = src[i]*cos + src[i+2]*sin;
+      lo = Math.min(lo,x);
+      hi = Math.max(hi,x);
+    }
+    // Chuẩn hóa chiều cao cho sơ đồ tiếp xúc hình vuông.
+    const y = HALF_PRESS * (1 - 2*src[row*3+1]/SIDE_HEIGHT);
+    left.push([lo,y]);
+    right.push([hi,y]);
+  }
+  return { ...contactPatch(left.concat(right.reverse()),offset,0,0), cos, sin, offset };
+}
+
+// Ép theo Z thế giới rồi đổi về hệ trục của lon. Đáy và nắp vẫn nằm ngang.
+export function deformSide(src,dst,c,seed,{height},contact,lane) {
+  if (!contact.coverage || c <= (contact.peak ?? 0)) return;
+  contact.peak = c;
+  const {cos,sin,offset} = contact;
+  for (let i=0;i<src.length;i+=3) {
+    const x = src[i]*cos + src[i+2]*sin;
+    const z = src[i+2]*cos - src[i]*sin;
+    const y = src[i+1];
+    const outside = Math.max(0,Math.abs(offset+x)-HALF_PRESS);
+    if (outside >= .026) {
+      dst[i] = src[i];
+      dst[i+1] = y;
+      dst[i+2] = src[i+2];
+      continue;
+    }
+    const t = outside/.026;
+    const weight = c*(1-t*t*(3-2*t));
+    const ripple = Math.sin(y/height*23 + seed + x*62);
+    const u = x*(1+weight*(.25+.055*ripple));
+    const target = SIDE_STOP - lane - SIDE_GAP/2 + .006*Math.tanh(z/.012) + .0015*ripple;
+    const v = z + weight*(target-z);
+    dst[i] = u*cos - v*sin;
+    dst[i+1] = y;
+    dst[i+2] = v*cos + u*sin;
+  }
+}

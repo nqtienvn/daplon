@@ -15,7 +15,7 @@ import Stats from 'three/addons/libs/stats.module.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { models, shapeCan } from './cans.js';
 import { Round, FEVER_GOAL, FEVER_SECONDS } from './scoring.js';
-import { CAN_HEIGHT, BODY_BOTTOM, BODY_TOP, MIN_HEIGHT, HALF_PRESS, silhouette, contactPatch, deform, crushForHeight, canTop } from './crush.js';
+import { CAN_HEIGHT, BODY_BOTTOM, BODY_TOP, MIN_HEIGHT, HALF_PRESS, silhouette, contactPatch, deform, sideContact, deformSide, SIDE_STOP, SIDE_GAP, crushForHeight, canTop } from './crush.js';
 import { sfx, Particles, sound, saveSound, resetSound } from './fx.js';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
 
@@ -298,33 +298,22 @@ function setCrush(can, c, contact) {
   can.userData.crush = Math.max(can.userData.crush, c);
   const pos = can.geometry.attributes.position;
   const { type, seed } = can.userData;
-  deform(can.template.src, pos.array, c, seed, type, contact);
+  if (horizontal) deformSide(can.template.src,pos.array,c,seed,type,contact,can.position.z);
+  else deform(can.template.src, pos.array, c, seed, type, contact);
   pos.needsUpdate = true;
   can.geometry.computeVertexNormals();
   can.geometry.computeBoundingSphere();
-  if (horizontal) restOnBelt(can);
 }
 
 // ---------- Lon chạy trên băng chuyền ----------
 const cans = [];
 let nextSpawn = .25;
-function restOnBelt(can) {
-  can.rotation.x = horizontal ? -Math.PI/2 : 0;
-  can.position.z = horizontal ? .091 : can.userData.lane;
-  can.position.y = BELT_Y;
-  if (!horizontal) return;
-  const pos = can.geometry.attributes.position.array;
-  const cos = Math.cos(can.rotation.y), sin = Math.sin(can.rotation.y);
-  let low = 0;
-  for (let i=0;i<pos.length;i+=3) low = Math.min(low, pos[i+2]*cos - pos[i]*sin);
-  can.position.y -= low;
-}
 function spawnCan(x) {
   const can = makeCan();
   can.position.x=x;
-  can.userData.lane=(Math.random() - .5) * .02;
+  can.position.y = BELT_Y;
+  can.position.z = (Math.random() - .5) * .02;
   can.rotation.y = Math.random() * Math.PI * 2;
-  restOnBelt(can);
   scene.add(can);
   cans.push(can);
 }
@@ -388,7 +377,7 @@ function toPhysics(can) {
     .setTranslation(x, y, z).setRotation(can.quaternion)
     .setLinvel(round.speed, 0, 0).setCcdEnabled(true));
   // Collider là bao lồi của chính lưới lon (đã bẹp hay chưa) nên lon rơi đúng hình đang có
-  const halfHeight = canTop(can.userData.crush,can.userData.type.height) / 2;
+  const halfHeight = canTop(horizontal ? 0 : can.userData.crush,can.userData.type.height) / 2;
   const desc = (lite() ? null : RAPIER.ColliderDesc.convexHull(can.geometry.attributes.position.array))
     ?? RAPIER.ColliderDesc.cylinder(halfHeight, can.userData.radius).setTranslation(0, halfHeight, 0);
   world.createCollider(desc.setMass(0.015).setFriction(0.5).setRestitution(0.25), body);
@@ -554,7 +543,6 @@ drawContact();
 // ---------- Búa dập ----------
 const RAM_TOP = ram.position.y;
 const HEAD_HALF = 0.0175;
-const RAM_BOTTOM = MIN_HEIGHT + HEAD_HALF;  // đáy đầu búa dừng ở 3,2 cm trên băng chuyền
 const DOWN = 0.11, HOLD = 0.05, LOCK = .025;
 let activeMachine = inventory(localStorage).active;
 const inRange = can => Math.abs(can.position.x) <= HALF_PRESS + can.userData.radius;
@@ -576,9 +564,8 @@ function useMachine(wallet) {
   activeMachine = wallet.active;
   const config = wallet.custom[activeMachine.id];
   stylePress(activeMachine,config);
-  if (horizontal !== config.horizontal) {
-    horizontal = config.horizontal;
-    for (const can of cans) restOnBelt(can);
+  if (horizontal !== !!activeMachine.horizontal) {
+    horizontal = !!activeMachine.horizontal;
     view=0;
     setView();
   }
@@ -588,8 +575,9 @@ useMachine(inventory(localStorage));
 
 // Vẽ ảnh các máy bằng cùng renderer, không tạo thêm ngữ cảnh WebGL.
 const previews = new Map();
-function previewMachines(wallet) {
-  const missing = machines.filter(m => !previews.has(m.id));
+let shopHorizontal = false;
+function previewMachines(wallet, visible) {
+  const missing = visible.filter(m => !previews.has(m.id));
   if (!missing.length) return;
   const stage = new THREE.Scene();
   stage.background = new THREE.Color(0x15232e);
@@ -617,14 +605,14 @@ function previewMachines(wallet) {
   for (const machine of missing) {
     const config=wallet.custom[machine.id] ?? {};
     stylePress(machine,config);
-    if (config.horizontal) {
+    if (machine.horizontal) {
       cam.position.set(.57,2.28,.66);
       cam.lookAt(0,.81,-.14);
     } else {
       cam.position.set(.62,1.38,1.27);
       cam.lookAt(0,1.025,-.04);
     }
-    pedestal.visible=ring.visible=!config.horizontal;
+    pedestal.visible=ring.visible=!machine.horizontal;
     ring.material.color.setHex(machine.color);
     const copy = press.clone();
     copy.children[0].position.y=RAM_TOP;
@@ -648,15 +636,24 @@ function showShop() {
   if (!['ready','over'].includes(document.body.dataset.state)) return;
   const wallet = inventory(localStorage);
   useMachine(wallet);
-  previewMachines(wallet);
+  if (!shop.open) shopHorizontal = horizontal;
+  for (const [id,side] of [['vertical',false],['horizontal',true]]) {
+    const button = document.getElementById(id);
+    button.setAttribute('aria-pressed',String(side === shopHorizontal));
+    button.onclick = () => { if (side !== shopHorizontal) { shopHorizontal = side; showShop(); } };
+  }
+  const visible = machines.filter(m => !!m.horizontal === shopHorizontal);
+  catalog.classList.toggle('side',shopHorizontal);
+  document.getElementById('workbench').hidden = horizontal !== shopHorizontal;
+  previewMachines(wallet,visible);
   catalog.replaceChildren();
-  machines.forEach(machine => {
+  visible.forEach(machine => {
     const owned = wallet.owned.includes(machine);
     const current = machine === wallet.active;
     const card = document.createElement('article');
     card.className = current ? 'machine active' : 'machine';
     const name = document.createElement('strong');
-    name.textContent = machine.name;
+    name.textContent = owned && machine.horizontal ? machineTitle(machine) : machine.name;
     const buy = document.createElement('button');
     buy.dataset.machine = machine.id;
     buy.disabled = current || (!owned && wallet.coins < machine.price);
@@ -676,13 +673,16 @@ function showShop() {
   setupCustomization(wallet);
   if (!shop.open) shop.showModal();
 }
+function machineTitle(machine) {
+  return machine.horizontal ? machine.name + ' · ' + number(machine.price) + ' xu' : machine.name;
+}
 function setupCustomization(wallet) {
   const machine = wallet.active;
   const custom = wallet.custom[machine.id];
   const name = document.getElementById('engraving');
   const paint = document.getElementById('paint');
   const original = '#' + machine.color.toString(16).padStart(6,'0');
-  document.getElementById('tuningTitle').textContent = machine.name;
+  document.getElementById('tuningTitle').textContent = machineTitle(machine);
   name.value = custom.name ?? '';
   paint.value = custom.color ?? original;
   document.getElementById('originalPaint').onclick = () => { paint.value = original; };
@@ -696,11 +696,6 @@ function setupCustomization(wallet) {
     showShop();
     if (key !== 'name') name.value = pendingName;
     if (key !== 'color') paint.value = pendingPaint;
-  }
-  for (const [id,side] of [['vertical',false],['horizontal',true]]) {
-    const button = document.getElementById(id);
-    button.setAttribute('aria-pressed',String(side === custom.horizontal));
-    button.onclick = () => { if (side !== custom.horizontal) apply('horizontal',side); };
   }
   for (const [key,id,input] of [['name','saveName',name],['color','savePaint',paint]]) {
     const button = document.getElementById(id);
@@ -859,8 +854,8 @@ function burst(can, contact) {
   const count = (effect === candy ? 26 : effect === confetti ? 58 : 90) * contact.coverage * QUALITY[gfx.quality].particles;
   const cx = THREE.MathUtils.clamp(can.position.x, -HALF_PRESS, HALF_PRESS);
   const spread = radius * Math.sqrt(contact.coverage);
-  const sourceZ = horizontal ? can.position.z-top*.5 : can.position.z;
-  const sourceHeight = horizontal ? radius*1.7 : top;
+  const sourceZ = horizontal ? SIDE_STOP-SIDE_GAP/2 : can.position.z;
+  const sourceHeight = horizontal ? type.height : top;
   for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2, sp = 0.4 + Math.random() * 1.4;
     _p.set(cx + Math.sin(a) * spread, BELT_Y + Math.random() * sourceHeight, sourceZ + Math.cos(a) * spread);
@@ -882,11 +877,12 @@ function burst(can, contact) {
 function updateRam(dt) {
   if (stroke < 0) return;
   const UP = activeMachine.up;
+  const bottom = (horizontal ? SIDE_GAP : MIN_HEIGHT) + HEAD_HALF;
   stroke += dt;
   let y;
-  if (stroke < DOWN) { const p = stroke / DOWN; y = RAM_TOP + (RAM_BOTTOM - RAM_TOP) * p * p; } // rơi nhanh dần
-  else if (stroke < DOWN + HOLD) y = RAM_BOTTOM;
-  else if (stroke < DOWN + HOLD + UP) { const p = (stroke - DOWN - HOLD) / UP; y = RAM_BOTTOM + (RAM_TOP - RAM_BOTTOM) * (1 - (1 - p) ** 3); }
+  if (stroke < DOWN) { const p = stroke / DOWN; y = RAM_TOP + (bottom - RAM_TOP) * p * p; } // rơi nhanh dần
+  else if (stroke < DOWN + HOLD) y = bottom;
+  else if (stroke < DOWN + HOLD + UP) { const p = (stroke - DOWN - HOLD) / UP; y = bottom + (RAM_TOP - bottom) * (1 - (1 - p) ** 3); }
   else {
     y = RAM_TOP;
     stroke = -1;
@@ -898,11 +894,17 @@ function updateRam(dt) {
 
   let gained = 0;
   if (!impacted && dt > 0) for (const can of cans) {
-    const c = y === RAM_BOTTOM ? 1 : crushForHeight(y - HEAD_HALF, can.userData.type.height);
+    if (horizontal && can.userData.crush >= 1) continue;
+    const startGap = SIDE_STOP - can.position.z + can.userData.radius;
+    const c = y === bottom ? 1 : horizontal
+      ? (startGap - (y - HEAD_HALF)) / (startGap - SIDE_GAP)
+      : crushForHeight(y - HEAD_HALF,can.userData.type.height);
     if (!inRange(can) || c <= 0) continue;
     if (!contacts.has(can)) {
       const { outline } = can.template;
-      const contact = contactPatch(outline, can.position.x, horizontal ? can.position.y - BELT_Y - .055 : can.position.z, can.rotation.y);
+      const contact = horizontal
+        ? sideContact(can.template.src,pts.length,can.position.x,can.rotation.y)
+        : contactPatch(outline,can.position.x,can.position.z,can.rotation.y);
       if (can.userData.crush > 0) {
         const previous = can.geometry.attributes.position.array;
         if (!previous.some((v,i) => i % 3 === 1 && v > MIN_HEIGHT + .0001)) continue;
@@ -923,7 +925,7 @@ function updateRam(dt) {
       refreshScore();
     }
   }
-  if (!impacted && y <= RAM_BOTTOM) {
+  if (!impacted && y <= bottom) {
     impacted = true;
     const best = [...strokeHits].sort((a,b) => contacts.get(b).coverage - contacts.get(a).coverage)[0];
     drawContact(contacts.get(best));

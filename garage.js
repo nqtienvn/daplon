@@ -3,6 +3,9 @@ export const machines = [
   { id:'air', name:'Khí nén R5', price:500, up:.24, color:0xc52b32 },
   { id:'inox', name:'Inox S10', price:1000, up:.20, color:0x26b09c },
   { id:'titan', name:'Titan X', price:10000, up:.15, color:0xf79b20 },
+  { id:'tn15', name:'TN', price:15000, up:.14, color:0x1457ee, horizontal:true },
+  { id:'tq20', name:'TQ', price:20000, up:.125, color:0x9226cd, horizontal:true },
+  { id:'tn30', name:'TN', price:30000, up:.11, color:0x000000, horizontal:true },
 ];
 
 // Chỉ đọc bộ đếm cũ khi ví chưa có số dư riêng.
@@ -20,7 +23,7 @@ export function inventory(storage) {
   const custom = {};
   for (const {id} of owned) {
     const entry = saved?.custom?.[id];
-    custom[id] = { horizontal:entry?.horizontal === true };
+    custom[id] = {};
     if (typeof entry?.name === 'string') custom[id].name = entry.name.slice(0,20);
     if (typeof entry?.color === 'string' && /^#[a-f0-9]{6}$/i.test(entry.color)) custom[id].color = entry.color;
   }
@@ -31,7 +34,7 @@ function save(storage, { coins, owned, active, custom }) {
   storage.setItem('dapLon.garage', JSON.stringify({ coins, owned:owned.map(m => m.id), active:active.id, custom }));
 }
 
-export const prices = { name:2000, color:5000, horizontal:0 };
+export const prices = { name:2000, color:5000 };
 
 export function personalize(storage, id, key, value) {
   const wallet = inventory(storage);
@@ -45,7 +48,6 @@ export function personalize(storage, id, key, value) {
     if (!value || value.length > 20 || /[\x00-\x1f]/.test(value)) return false;
   }
   if (key === 'color' && (typeof value !== 'string' || !/^#[a-f0-9]{6}$/i.test(value))) return false;
-  if (key === 'horizontal' && typeof value !== 'boolean') return false;
   entry[key] = value;
   wallet.coins -= cost;
   save(storage,wallet);

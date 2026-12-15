@@ -80,7 +80,7 @@ test('Mua tên và màu riêng từng máy, sửa miễn phí và giữ qua ván
   assert.ok(personalize(storage,'base','color','#27de23'));
   assert.equal(inventory(storage).coins,2500);
   assert.ok(equip(storage,'air'));
-  assert.ok(personalize(storage,'air','horizontal',true));
+  assert.ok(!personalize(storage,'air','horizontal',true));
   assert.ok(personalize(storage,'air','name','An'));
   assert.equal(inventory(storage).coins,0);
   assert.equal(personalize(storage,'air','color','#ff0000'),false);
@@ -92,8 +92,8 @@ test('Mua tên và màu riêng từng máy, sửa miễn phí và giữ qua ván
   settleRound(storage,round);
   const wallet = inventory(storage);
   assert.equal(wallet.coins,1);
-  assert.deepEqual(wallet.custom.air,{horizontal:true,name:'An'});
-  assert.deepEqual(wallet.custom.base,{horizontal:false,name:'Tiến',color:'#020304'});
+  assert.deepEqual(wallet.custom.air,{name:'An'});
+  assert.deepEqual(wallet.custom.base,{name:'Tiến',color:'#020304'});
 });
 
 test('Không trừ xu cho máy chưa sở hữu hoặc thiết lập không hợp lệ', () => {
@@ -103,4 +103,20 @@ test('Không trừ xu cho máy chưa sở hữu hoặc thiết lập không hợ
   }
   assert.equal(personalize(storage,'titan','name','T'),false);
   assert.equal(inventory(storage).coins,7000);
+});
+
+test('Ba máy ngang có giá riêng, hai máy TN lưu tùy chỉnh độc lập', () => {
+  const storage = savedGame(67000);
+  for (const [id,name,left] of [['tn15','TN',52000],['tq20','TQ',32000],['tn30','TN',2000]]) {
+    assert.ok(equip(storage,id));
+    const {coins,active} = inventory(storage);
+    assert.equal(active.name,name);
+    assert.ok(active.horizontal);
+    assert.equal(coins,left);
+  }
+  assert.equal(inventory(storage).active.color,0);
+  assert.ok(personalize(storage,'tn30','name','An'));
+  assert.ok(equip(storage,'tn15'));
+  assert.equal(inventory(storage).custom.tn15.name,undefined);
+  assert.equal(inventory(storage).coins,0);
 });

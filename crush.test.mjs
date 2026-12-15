@@ -20,7 +20,7 @@ assert.equal(crushForHeight(CAN_HEIGHT + 0.01), 0, 'búa chưa chạm thì khôn
 assert.equal(crushForHeight(0), 1, 'búa sát đáy thì bẹp hẳn');
 assert.ok(Math.abs(crushForHeight(canTop(0.4)) - 0.4) < 1e-9, 'crushForHeight là nghịch đảo của canTop');
 import { models, shapeCan } from './cans.js';
-import { BODY_BOTTOM, BODY_TOP, MIN_HEIGHT, HALF_PRESS, contactPatch, silhouette } from './crush.js';
+import { BODY_BOTTOM, BODY_TOP, MIN_HEIGHT, HALF_PRESS, contactPatch, silhouette, sideContact, deformSide, SIDE_STOP, SIDE_GAP } from './crush.js';
 
 assert.equal(new Set(models.map(m => m.name)).size, 20);
 for (const type of models) {
@@ -43,6 +43,21 @@ for (const type of models) {
   }
   const outline = silhouette(columns, 25, 96);
   for (const yaw of [0, .71, Math.PI / 2]) {
+    for (const offset of [0, HALF_PRESS, -HALF_PRESS]) {
+      const patch = sideContact(columns,25,offset,yaw);
+      if (!offset) assert.ok(patch.coverage > .999);
+      else assert.ok(patch.coverage > .2 && patch.coverage < .8);
+      const pressed = columns.slice();
+      const lane = .009;
+      deformSide(columns,pressed,1,7,type,patch,lane);
+      for (let i=0;i<columns.length;i+=3) {
+        assert.equal(pressed[i+1],columns[i+1], 'Dập ngang phải giữ lon đứng');
+        const x = columns[i]*patch.cos + columns[i+2]*patch.sin + offset;
+        const z = pressed[i+2]*patch.cos - pressed[i]*patch.sin + lane;
+        if (Math.abs(x)<=HALF_PRESS) assert.ok(z>=SIDE_STOP-SIDE_GAP && z<=SIDE_STOP,type.name);
+        if (Math.abs(x)>HALF_PRESS+.026) assert.equal(pressed[i+2],columns[i+2]);
+      }
+    }
     for (const side of [-1, 1]) {
       const partial = contactPatch(outline, side * HALF_PRESS, 0, yaw);
       const dented = base.slice();

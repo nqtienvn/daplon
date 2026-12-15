@@ -131,7 +131,7 @@ body:not([data-state="ready"]) #openShop { display:none }
 #workbench { margin-top:16px; padding:14px; border-radius:16px; background:#0c151ec9; border:1px solid var(--edge); text-align:left }
 #tuningTitle { color:var(--mint); font-size:16px }
 #orientation,.paints { display:flex; align-items:center; gap:5px }
-#workbench button { padding:9px 13px; border-radius:10px; font-size:13px }
+#orientation button,#workbench button { padding:9px 13px; border-radius:10px; font-size:13px }
 #orientation button[aria-pressed="true"] { background:#16443e; border-color:var(--mint); color:var(--mint) }
 .customRow { display:grid; grid-template-columns:90px minmax(0,1fr) 168px; align-items:center; gap:12px; margin-top:12px }
 .customRow input { min-width:0; font:inherit; color:#fff; border:1px solid var(--edge); border-radius:9px; background:#1a2937; padding:9px }
@@ -228,4 +228,14 @@ body:not([data-state="ready"]) #openShop { display:none }
   [data-state="ready"] #press { padding:10px 20px; font-size:18px }
   [data-state="ready"] footer { bottom:12px }
   .round-count { font-size:15px }
+}
+
+#orientation { margin-bottom:12px }
+#orientation button { flex:1 }
+@media(min-width:701px) {
+  #catalog.side { grid-template-columns:repeat(3,minmax(0,1fr)) }
+}
+@media(max-width:700px) {
+  #catalog.side .machine:last-child { grid-column:span 2; display:grid; grid-template-columns:1fr 1fr; align-items:center }
+  #catalog.side .machine:last-child canvas { grid-row:span 2; max-height:125px; object-fit:contain }
 }
