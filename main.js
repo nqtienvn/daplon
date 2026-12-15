@@ -1,6 +1,8 @@
 // Giai đoạn 1: dựng cảnh xưởng dập lon. Đơn vị: mét.
 import * as THREE from 'three';
 import { buildYard } from './yard.js';
+import { machines, inventory, earn, equip } from './garage.js';
+import { customizePress } from './presses.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
@@ -23,11 +25,27 @@ const BELT_Y = 0.8;          // mặt băng chuyền
 const BELT_LEN = 1.6;
 const BELT_W = 0.16;
 let round = new Round();
+const QUALITY = {
+  'Siêu nhẹ': { pr:.7, shadow:0, particles:.16, bin:6 },
+  'Thấp': { pr:1, shadow:512, particles:.4, bin:14 },
+  'Vừa': { pr:1.5, shadow:2048, particles:1, bin:32, bloom:true },
+  'Cao': { pr:2, shadow:4096, particles:1, bin:45, bloom:true, ao:true },
+};
+const QUALITY_NAMES = Object.keys(QUALITY);
+const weak = navigator.deviceMemory <= 4 || navigator.hardwareConcurrency <= 4;
+const suggested = weak ? 'Siêu nhẹ' : matchMedia('(pointer: coarse)').matches ? 'Thấp' : 'Vừa';
+const savedQuality = localStorage.getItem('dapLon.quality');
+const gfx = {
+  choice: QUALITY_NAMES.includes(savedQuality) ? savedQuality : 'Tự động',
+  quality: QUALITY_NAMES.includes(savedQuality) ? savedQuality : suggested,
+  fps:false,
+};
+const lite = () => gfx.quality === 'Siêu nhẹ';
 
 // ---------- Renderer, camera ----------
 // ponytail: WebGLRenderer (GPU) thay vì WebGPURenderer: chạy mọi trình duyệt, đủ cho PBR + hậu kỳ; đổi khi cần compute shader.
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ antialias: !lite(), powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[gfx.quality].pr));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -53,18 +71,43 @@ document.body.appendChild(stats.dom);
 // ---------- Tải asset ----------
 const manager = new THREE.LoadingManager(() => {
   const el = document.getElementById('loading');
+  if (!el) return;
   el.style.opacity = 0;
   setTimeout(() => el.remove(), 400);
 });
 const gltf = new GLTFLoader(manager);
-
-new RGBELoader(manager).load('assets/yard/courtyard.hdr', (tex) => {
-  tex.mapping = THREE.EquirectangularReflectionMapping;
-  scene.environment = tex;
-  scene.background = tex;
+const scenery = new THREE.Group();
+const simple = new THREE.Group();
+const simpleFloor = new THREE.Mesh(new THREE.PlaneGeometry(30,30),new THREE.MeshLambertMaterial({color:0x51565b}));
+simpleFloor.rotation.x = -Math.PI/2;
+simple.add(simpleFloor, new THREE.HemisphereLight(0xffffff,0x9cabb9,.8));
+// Dải sáng nhỏ tạo phản chiếu cho thép khi không tải HDRI của sân.
+const studio = document.createElement('canvas');
+studio.width = 128;
+studio.height = 64;
+const studioCtx = studio.getContext('2d');
+const sky = studioCtx.createLinearGradient(0,0,0,64);
+for (const [t,color] of [[0,'#bed2dc'],[.4,'#ffffff'],[.48,'#465363'],[.55,'#9f9f95'],[1,'#33353d']]) {
+  sky.addColorStop(t,color);
+}
+studioCtx.fillStyle = sky;
+studioCtx.fillRect(0,0,128,64);
+studioCtx.fillStyle = '#ffffff';
+for (const x of [14,50,108]) studioCtx.fillRect(x,14,7,31);
+const reflection = new THREE.CanvasTexture(studio);
+reflection.mapping = THREE.EquirectangularReflectionMapping;
+reflection.colorSpace = THREE.SRGBColorSpace;
+scene.add(scenery,simple);
+let yardLoaded = false, environment;
+function showYard() {
+  scenery.visible = !lite();
+  simple.visible = lite();
+  scene.environment = lite() ? reflection : environment ?? reflection;
+  scene.background = lite() || !environment ? new THREE.Color(0x94a9b7) : environment;
+  scene.fog = lite() ? new THREE.Fog(0x94a9b7,1.5,7) : scenery.fog;
   scene.backgroundIntensity = .75;
   scene.backgroundBlurriness = .035;
-});
+}
 
 const shadowAll = (obj) => obj.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
 
@@ -74,23 +117,32 @@ const darkSteel = new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0
 const paintYellow = new THREE.MeshStandardMaterial({ color: 0xe0a815, metalness: 0.1, roughness: 0.45 });
 const plate = new THREE.MeshStandardMaterial({ color: 0x777777, metalness: 1, roughness: 0.4 }); // thay bằng metal_plate khi tải xong
 
-gltf.load('assets/metal_plate/metal_plate_1k.gltf', (g) => {
-  g.scene.traverse((o) => {
-    if (!o.isMesh) return;
-    const m = o.material;
-    for (const k of ['map', 'normalMap', 'roughnessMap']) {
-      if (!m[k]) continue;
-      m[k].wrapS = m[k].wrapT = THREE.RepeatWrapping;
-      plate[k] = m[k];
-    }
-    plate.color.set(0xffffff);
-    plate.metalness = 0.9;
-    plate.needsUpdate = true;
+function loadYard() {
+  yardLoaded = true;
+  new RGBELoader(manager).load('assets/yard/courtyard.hdr', (tex) => {
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    environment = tex;
+    showYard();
   });
-});
+  gltf.load('assets/metal_plate/metal_plate_1k.gltf', (g) => {
+    g.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const m = o.material;
+      for (const k of ['map', 'normalMap', 'roughnessMap']) {
+        if (!m[k]) continue;
+        m[k].wrapS = m[k].wrapT = THREE.RepeatWrapping;
+        plate[k] = m[k];
+      }
+      plate.color.set(0xffffff);
+      plate.metalness = 0.9;
+      plate.needsUpdate = true;
+    });
+  });
 
 // ---------- Sàn ----------
-buildYard(scene, gltf, manager);
+  buildYard(scenery, gltf, manager);
+  loadDecorations();
+}
 
 // ---------- Băng chuyền ----------
 const conveyor = new THREE.Group();
@@ -191,7 +243,7 @@ function canProfile() {
 }
 
 function canTextures(vStart, vEnd, type) {
-  const W = 512, H = 512;
+  const W = lite() ? 256 : 512, H = W;
   const color = document.createElement('canvas');
   const metal = document.createElement('canvas');
   color.width = metal.width = W; color.height = metal.height = H;
@@ -237,10 +289,13 @@ function canTextures(vStart, vEnd, type) {
 
 const { pts, bodyStart, bodyEnd } = canProfile();
 const canGeo = new THREE.LatheGeometry(pts, 96);
+const lightCanGeo = new THREE.LatheGeometry(pts, 40);
 const molds = new Map();
 function mold(type) {
-  if (!molds.has(type)) {
-    const geometry = canGeo.clone();
+  const template = lite() ? lightCanGeo : canGeo;
+  const key = type.name + template.parameters.segments;
+  if (!molds.has(key)) {
+    const geometry = template.clone();
     const src = geometry.attributes.position.array;
     const radius = shapeCan(src, type, CAN_HEIGHT, BODY_BOTTOM, BODY_TOP);
     geometry.computeVertexNormals();
@@ -249,9 +304,9 @@ function mold(type) {
       metalness: 1, roughness: .22, clearcoat: 1, clearcoatRoughness: .06,
     });
     const outline = silhouette(src, pts.length, geometry.parameters.segments);
-    molds.set(type, { geometry, material, src, radius, outline });
+    molds.set(key, { geometry, material, src, radius, outline });
   }
-  return molds.get(type);
+  return molds.get(key);
 }
 
 let seedCounter = 1;
@@ -263,8 +318,10 @@ function makeCan() {
     if (!bag.length) bag.push(...models);
     type = bag.splice(Math.floor(Math.random() * bag.length), 1)[0];
   }
-  const { geometry, material, radius } = mold(type);
+  const template = mold(type);
+  const { geometry, material, radius } = template;
   const can = new THREE.Mesh(geometry.clone(), material);
+  can.template = template;
   can.castShadow = can.receiveShadow = true;
   can.userData = { crush: 0, seed: seedCounter++, type, radius };
   return can;
@@ -273,7 +330,7 @@ function setCrush(can, c, contact) {
   can.userData.crush = Math.max(can.userData.crush, c);
   const pos = can.geometry.attributes.position;
   const { type, seed } = can.userData;
-  deform(mold(type).src, pos.array, c, seed, type, contact);
+  deform(can.template.src, pos.array, c, seed, type, contact);
   pos.needsUpdate = true;
   can.geometry.computeVertexNormals();
   can.geometry.computeBoundingSphere();
@@ -342,7 +399,6 @@ function binPanel(w, h, d, x, y, z, hVisual = h) {
 }
 shadowAll(bin);
 
-const MAX_BIN = 45; // số lon tối đa giữ trong thùng, quá thì bỏ lon cũ nhất
 const falling = [];
 function toPhysics(can) {
   const { x, y, z } = can.position;
@@ -350,11 +406,12 @@ function toPhysics(can) {
     .setTranslation(x, y, z).setRotation(can.quaternion)
     .setLinvel(round.speed, 0, 0).setCcdEnabled(true));
   // Collider là bao lồi của chính lưới lon (đã bẹp hay chưa) nên lon rơi đúng hình đang có
-  const desc = RAPIER.ColliderDesc.convexHull(can.geometry.attributes.position.array)
-    ?? RAPIER.ColliderDesc.cylinder(0.058, 0.033).setTranslation(0, 0.058, 0);
+  const halfHeight = canTop(can.userData.crush,can.userData.type.height) / 2;
+  const desc = (lite() ? null : RAPIER.ColliderDesc.convexHull(can.geometry.attributes.position.array))
+    ?? RAPIER.ColliderDesc.cylinder(halfHeight, can.userData.radius).setTranslation(0, halfHeight, 0);
   world.createCollider(desc.setMass(0.015).setFriction(0.5).setRestitution(0.25), body);
   falling.push({ can, body });
-  while (falling.length > MAX_BIN) {
+  while (falling.length > QUALITY[gfx.quality].bin) {
     const old = falling.shift();
     world.removeRigidBody(old.body);
     scene.remove(old.can);
@@ -374,23 +431,25 @@ function updatePhysics(dt) {
 }
 
 // ---------- Đồ trang trí CC0 (Poly Haven) ----------
-gltf.load('assets/metal_trash_can/metal_trash_can_1k.gltf', (g) => {
-  g.scene.traverse((o) => { if (o.name.includes('rust')) o.visible = false; }); // giữ bản sạch
-  g.scene.position.set(1.55, 0, -0.35);
-  shadowAll(g.scene);
-  scene.add(g.scene);
-});
-gltf.load('assets/drill_press_01/drill_press_01_1k.gltf', (g) => {
-  g.scene.position.set(-1.05, 0, -0.45);
-  g.scene.rotation.y = 0.6;
-  shadowAll(g.scene);
-  scene.add(g.scene);
-});
-gltf.load('assets/russian_food_cans_01/russian_food_cans_01_1k.gltf', (g) => {
-  g.scene.position.set(1.4, 0, 0.4);
-  shadowAll(g.scene);
-  scene.add(g.scene);
-});
+function loadDecorations() {
+  gltf.load('assets/metal_trash_can/metal_trash_can_1k.gltf', (g) => {
+    g.scene.traverse((o) => { if (o.name.includes('rust')) o.visible = false; }); // giữ bản sạch
+    g.scene.position.set(1.55, 0, -0.35);
+    shadowAll(g.scene);
+    scenery.add(g.scene);
+  });
+  gltf.load('assets/drill_press_01/drill_press_01_1k.gltf', (g) => {
+    g.scene.position.set(-1.05, 0, -0.45);
+    g.scene.rotation.y = 0.6;
+    shadowAll(g.scene);
+    scenery.add(g.scene);
+  });
+  gltf.load('assets/russian_food_cans_01/russian_food_cans_01_1k.gltf', (g) => {
+    g.scene.position.set(1.4, 0, 0.4);
+    shadowAll(g.scene);
+    scenery.add(g.scene);
+  });
+}
 
 // ---------- Đèn (bổ sung cho HDRI, để có bóng đổ rõ) ----------
 const key = new THREE.DirectionalLight(0xfff4e0, 2.2);
@@ -405,13 +464,20 @@ key.shadow.radius = 4;
 scene.add(key, key.target);
 
 // ---------- Hậu kỳ ----------
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const ao = new GTAOPass(scene, camera, innerWidth, innerHeight); // bóng tối ở khe, góc (chỉ mức Cao)
-composer.addPass(ao);
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.12, 0.4, 0.92);
-composer.addPass(bloom);
-composer.addPass(new OutputPass());
+let composer;
+function configureEffects(q) {
+  if (composer) {
+    for (const pass of composer.passes) pass.dispose();
+    composer.dispose();
+    composer = null;
+  }
+  if (!q.bloom) return;
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  if (q.ao) composer.addPass(new GTAOPass(scene, camera, innerWidth, innerHeight));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .12, .4, .92));
+  composer.addPass(new OutputPass());
+}
 
 // Vừa khung hình: màn dọc (điện thoại) mở rộng góc nhìn để vẫn thấy cả máy dập lẫn thùng
 const H_HALF = Math.atan(Math.tan(THREE.MathUtils.degToRad(35 / 2)) * 16 / 9); // bề ngang thấy được ở màn 16:9
@@ -421,40 +487,32 @@ function fit() {
   camera.fov = THREE.MathUtils.clamp(fov, 35, 75);
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
+  composer?.setSize(innerWidth, innerHeight);
 }
 addEventListener('resize', fit);
 
 // ---------- Mức chất lượng ----------
-const QUALITY = {
-  'Thấp': { pr: 1, shadow: 1024, bloom: false, ao: false },
-  'Vừa': { pr: 1.5, shadow: 2048, bloom: true, ao: false },
-  'Cao': { pr: 2, shadow: 4096, bloom: true, ao: true },
-};
-const QUALITY_NAMES = Object.keys(QUALITY);
-const gfx = {
-  // Người chơi chọn thì nhớ; chưa chọn thì điện thoại bắt đầu ở Thấp, máy tính ở Vừa, rồi tự hạ nếu chậm
-  quality: localStorage.getItem('dapLon.quality') || (matchMedia('(pointer: coarse)').matches ? 'Thấp' : 'Vừa'),
-  fps: false,
-};
 function applyQuality() {
   const q = QUALITY[gfx.quality];
   const pr = Math.min(devicePixelRatio, q.pr);
   renderer.setPixelRatio(pr);
-  composer.setPixelRatio(pr);
+  if (!lite() && !yardLoaded) loadYard();
+  showYard();
+  configureEffects(q);
+  renderer.shadowMap.enabled = !!q.shadow;
   key.shadow.mapSize.set(q.shadow, q.shadow);
   key.shadow.map?.dispose();
   key.shadow.map = null; // three.js tạo lại shadow map theo kích thước mới
-  bloom.enabled = q.bloom;
-  ao.enabled = q.ao;
+  document.getElementById('qualityHint').textContent = gfx.quality + (lite() ? ' · Tắt sân 3D, bóng và hậu kỳ' : ' · Độ phân giải bóng ' + q.shadow + ' px');
   fit();
 }
 applyQuality();
+if (lite()) document.getElementById('loading').remove();
 
 // Tự hạ một mức khi FPS trung bình < 45 (bỏ 3 giây đầu lúc đang tải); thôi khi người chơi đã tự chọn
 let perfT = -3, perfFrames = 0;
 function autoQuality(realDt) {
-  if (localStorage.getItem('dapLon.quality') || document.hidden) return;
+  if (gfx.choice !== 'Tự động' || document.hidden) return;
   perfT += realDt;
   if (perfT < 0) return;
   perfFrames++;
@@ -470,13 +528,13 @@ function autoQuality(realDt) {
 }
 
 // ---------- HUD + bộ đếm ----------
-const hud = {
-  el: document.getElementById('count'),
-  n: Number(localStorage.getItem('dapLon.count')) || 0,
-  add() { this.n++; localStorage.setItem('dapLon.count', this.n); this.show(); },
-  show() { this.el.textContent = this.n.toLocaleString('vi-VN') + ' lon'; },
-};
-hud.show();
+const number = n => n.toLocaleString('vi-VN');
+function showWallet(wallet) {
+  document.getElementById('count').textContent = number(wallet.total) + ' lon';
+  document.getElementById('coins').textContent = number(wallet.coins);
+  document.getElementById('balance').textContent = number(wallet.coins) + ' xu';
+}
+let roundCoins = 0;
 
 const patchCanvas = document.getElementById('patch');
 function drawContact(contact) {
@@ -516,8 +574,8 @@ drawContact();
 const RAM_TOP = ram.position.y;
 const HEAD_HALF = 0.0175;
 const RAM_BOTTOM = BELT_Y + MIN_HEIGHT + HEAD_HALF;  // đáy đầu búa dừng ở 3,2 cm trên băng chuyền
-const DOWN = 0.11, HOLD = 0.05, UP = 0.28;       // giây
-const LOCK = .025, RELEASE = DOWN + HOLD + .18;
+const DOWN = 0.11, HOLD = 0.05, LOCK = .025;
+let activeMachine = inventory(localStorage).active;
 const inRange = can => Math.abs(can.position.x) <= HALF_PRESS + can.userData.radius;
 const contacts = new Map();
 let stroke = -1;      // -1: búa đang nghỉ; còn lại là thời gian từ lúc bấm
@@ -530,6 +588,87 @@ const lives = document.getElementById('lives');
 const result = document.getElementById('result');
 const ui = Object.fromEntries(['score','combo','fever','fill','needle','feedback'].map(id => [id, document.getElementById(id)]));
 head.material = steel.clone();
+const stylePress = customizePress(press, ram, head, column, beam, cylinder, BELT_Y);
+const shop = document.getElementById('shop');
+const catalog = document.getElementById('catalog');
+const notice = document.getElementById('shopNotice');
+function useMachine(wallet) {
+  activeMachine = wallet.active;
+  stylePress(activeMachine);
+  showWallet(wallet);
+}
+useMachine(inventory(localStorage));
+
+// Vẽ ảnh các máy bằng cùng renderer, không tạo thêm ngữ cảnh WebGL.
+function previewMachines() {
+  const stage = new THREE.Scene();
+  stage.background = new THREE.Color(0x21313f);
+  stage.environment = scene.environment;
+  const light = new THREE.DirectionalLight(0xfff1cc, 3.4);
+  light.position.set(1,2,2);
+  stage.add(light, new THREE.HemisphereLight(0xe9f6ff,0x8e99a5,2));
+  const cam = new THREE.OrthographicCamera(-.46,.46,.46,-.46,.01,10);
+  cam.position.set(.74,1.42,1.25);
+  cam.lookAt(0,1.08,-.04);
+  const images = [];
+  for (const machine of machines) {
+    stylePress(machine);
+    const copy = press.clone();
+    stage.add(copy);
+    renderer.render(stage, cam);
+    const image = document.createElement('canvas');
+    image.width = image.height = 300;
+    image.getContext('2d').drawImage(renderer.domElement,0,0,300,300);
+    images.push(image);
+    stage.remove(copy);
+  }
+  stylePress(activeMachine);
+  return images;
+}
+let previews;
+function showShop() {
+  if (!['ready','over'].includes(document.body.dataset.state)) return;
+  const wallet = inventory(localStorage);
+  useMachine(wallet);
+  previews ??= previewMachines();
+  catalog.replaceChildren();
+  machines.forEach((machine,i) => {
+    const owned = wallet.owned.includes(machine);
+    const current = machine === wallet.active;
+    const card = document.createElement('article');
+    card.className = current ? 'machine active' : 'machine';
+    const name = document.createElement('strong');
+    name.textContent = machine.name;
+    const description = document.createElement('span');
+    description.textContent = machine.detail;
+    const speed = document.createElement('b');
+    speed.textContent = 'Hồi đầu dập ' + Math.round(machine.up*1000) + ' ms';
+    const buy = document.createElement('button');
+    buy.dataset.machine = machine.id;
+    buy.disabled = current || (!owned && wallet.coins < machine.price);
+    buy.textContent = current ? 'Đang dùng' : owned ? 'Trang bị' : 'Mua · ' + number(machine.price) + ' xu';
+    buy.onclick = () => {
+      if (!equip(localStorage,machine.id)) {
+        showShop();
+        notice.textContent = 'Bạn chưa đủ xu.';
+        return;
+      }
+      showShop();
+      notice.textContent = 'Đã trang bị ' + machine.name + '.';
+    };
+    card.append(previews[i], name, description, speed, buy);
+    catalog.append(card);
+  });
+  notice.textContent = 'Xu và máy được lưu trên trình duyệt này.';
+  if (!shop.open) shop.showModal();
+}
+document.getElementById('openShop').onclick = document.getElementById('endShop').onclick = showShop;
+document.getElementById('closeShop').onclick = () => shop.close();
+addEventListener('storage', e => {
+  if (!['dapLon.count','dapLon.garage'].includes(e.key)) return;
+  if (shop.open) showShop();
+  else showWallet(inventory(localStorage));
+});
 let scored = false;
 let feedbackTime = 0;
 function announce(message) {
@@ -566,7 +705,7 @@ function updateTiming(dt) {
       announce('Bỏ lỡ lon · −1 tim');
       if (!round.lives) {
         document.body.dataset.state = 'over';
-        document.getElementById('summary').textContent = ui.score.textContent + ' điểm';
+        document.getElementById('summary').textContent = ui.score.textContent + ' điểm · +' + number(roundCoins) + ' xu';
         result.showModal();
         break;
       }
@@ -585,6 +724,8 @@ function updateTiming(dt) {
 }
 
 function startGame() {
+  useMachine(inventory(localStorage));
+  roundCoins = 0;
   document.body.dataset.state = 'playing';
   document.getElementById('action').textContent = 'DẬP';
   ui.feedback.textContent = 'Dập khi vạch vào vùng xanh';
@@ -621,7 +762,7 @@ document.getElementById('retry').onclick = () => {
 };
 
 function pressRam() {
-  if (options.open || document.getElementById('loading')) return;
+  if (shop.open || options.open || document.getElementById('loading')) return;
   if (document.body.dataset.state === 'ready') return startGame();
   if (document.body.dataset.state !== 'playing') return;
   if (stroke >= 0) return;
@@ -654,7 +795,7 @@ function burst(can, contact) {
   const top = canTop(crush, type.height);
   const effect = type.filling === 'random' ? Object.values(fillings)[Math.floor(Math.random()*3)] : fillings[type.filling];
   const tint = new THREE.Color(type.accent);
-  const count = (effect === candy ? 26 : effect === confetti ? 58 : 90) * contact.coverage;
+  const count = (effect === candy ? 26 : effect === confetti ? 58 : 90) * contact.coverage * QUALITY[gfx.quality].particles;
   const cx = THREE.MathUtils.clamp(can.position.x, -HALF_PRESS, HALF_PRESS);
   const spread = radius * Math.sqrt(contact.coverage);
   for (let i = 0; i < count; i++) {
@@ -677,6 +818,7 @@ function burst(can, contact) {
 
 function updateRam(dt) {
   if (stroke < 0) return;
+  const UP = activeMachine.up;
   stroke += dt;
   let y;
   if (stroke < DOWN) { const p = stroke / DOWN; y = RAM_TOP + (RAM_BOTTOM - RAM_TOP) * p * p; } // rơi nhanh dần
@@ -696,7 +838,7 @@ function updateRam(dt) {
     const c = y === RAM_BOTTOM ? 1 : crushForHeight(y - HEAD_HALF - BELT_Y, can.userData.type.height);
     if (!inRange(can) || c <= 0) continue;
     if (!contacts.has(can)) {
-      const { outline } = mold(can.userData.type);
+      const { outline } = can.template;
       const contact = contactPatch(outline, can.position.x, can.position.z, can.rotation.y);
       if (can.userData.crush > 0) {
         const previous = can.geometry.attributes.position.array;
@@ -712,10 +854,11 @@ function updateRam(dt) {
     strokeHits.add(can);
     gained = Math.max(gained, c - before);
     if (before < 0.6 && c >= 0.6) {
-      hud.add();
+      showWallet(earn(localStorage));
+      roundCoins++;
       scored = true;
       const { label, points } = round.hit(can.position.x);
-      announce(label + '  +' + points);
+      announce(label + '  +' + points + ' · +1 xu');
       refreshScore();
     }
   }
@@ -741,7 +884,7 @@ function updateRam(dt) {
 
 // Input: phím Space, nút DẬP, hoặc chạm/nhấp nhanh vào cảnh (kéo thì xoay camera)
 addEventListener('keydown', (e) => {
-  if (result.open || options.open || e.repeat) return;
+  if (result.open || options.open || shop.open || e.repeat) return;
   if (e.code === 'KeyP' || (e.code === 'Escape' && !paused.open)) {
     e.preventDefault();
     if (paused.open) resumeGame();
@@ -808,8 +951,11 @@ document.getElementById('view').onclick = () => {
 gui.add(selection, 'name', [selection.name, ...models.map(m => m.name)]).name('Lon tiếp theo');
 
 const gfxFolder = gui.addFolder('Đồ họa');
-gfxFolder.add(gfx, 'quality', QUALITY_NAMES).name('Chất lượng').onChange(() => {
-  localStorage.setItem('dapLon.quality', gfx.quality);
+gfxFolder.add(gfx, 'choice', ['Tự động', ...QUALITY_NAMES]).name('Chất lượng').onChange(() => {
+  localStorage.setItem('dapLon.quality', gfx.choice);
+  gfx.quality = gfx.choice === 'Tự động' ? suggested : gfx.choice;
+  perfT = -3;
+  perfFrames = 0;
   applyQuality();
 });
 gfxFolder.add(gfx, 'fps').name('Hiện FPS').onChange((v) => { stats.dom.style.display = v ? '' : 'none'; });
@@ -836,7 +982,8 @@ function advanceGame(realDt) {
   let dt = realDt;
   if (freeze > 0) { freeze -= dt; dt = 0; } // hit-stop: dừng hình khoảnh khắc chạm
   // Kẹp băng khi ép để mặt dập không quét qua phần lon còn nguyên.
-  const held = stroke < 0 ? 0 : Math.max(0, Math.min(stroke + dt, RELEASE) - Math.max(stroke, LOCK));
+  const release = DOWN + HOLD + activeMachine.up * .64;
+  const held = stroke < 0 ? 0 : Math.max(0, Math.min(stroke + dt, release) - Math.max(stroke, LOCK));
   const beltDt = Math.max(0, dt - held);
   beltTex.offset.x -= beltDt * round.speed / BELT_LEN * beltTex.repeat.x;
   for (const r of rollers) r.rotation.y -= beltDt * round.speed / 0.022;
@@ -856,7 +1003,8 @@ renderer.setAnimationLoop(() => {
   const amp = trauma * trauma * 0.012;
   shake.set((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
   camera.position.add(shake);
-  composer.render();
+  if (composer) composer.render();
+  else renderer.render(scene,camera);
   camera.position.sub(shake);
   trauma = Math.max(0, trauma - 2.5 * realDt); // rung tắt dần, kể cả lúc hit-stop
   autoQuality(realDt);
